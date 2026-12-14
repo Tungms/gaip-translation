@@ -273,6 +273,7 @@ type TranslationResultPayload = {
   sourceName?: string;
   downloadId?: string;
   downloadFileName?: string;
+  downloadUrl?: string;
   paragraphCount?: number;
   postCheck: PostCheckResult;
   notice?: string;
@@ -334,6 +335,8 @@ interface TempDocxStore {
   cleanupExpired(): Promise<number>;
   startCleanupTimer(): () => void;
 }
+/** Build the direct browser download URL for a temporary `.docx` artifact. */
+declare function buildDownloadUrl(downloadId: string): string;
 /** Project a full RuleDocument into its lightweight RuleDocSummary representation. */
 declare function toRuleDocSummary(doc: RuleDocument): RuleDocSummary;
 //#endregion
@@ -504,4 +507,4 @@ declare const Config: Schema<PluginConfig>;
  */
 declare function apply(ctx: Context, config?: PluginConfig): Promise<void>;
 //#endregion
-export { API_PREFIX, API_ROUTES, ApiRoute, AppliedRuleDocRef, AppliedRuleDocRefSchema, AssembledRuleContext, Config, type ConnectionFetchRoute, DocumentBlock, IndexedGlossaryRow, IndexedGlossaryRowSchema, IngestedWebDocument, LlmTextRunner, PANEL_ID, PLUGIN_ID, PluginConfig, PostCheckIssue, PostCheckResult, RuleDocFormat, RuleDocFormatSchema, RuleDocRole, RuleDocRoleSchema, RuleDocSection, RuleDocSectionKind, RuleDocSectionKindSchema, RuleDocSectionPreview, RuleDocSectionPreviewSchema, RuleDocSectionSchema, RuleDocStore, RuleDocSummary, RuleDocSummarySchema, RuleDocUploadRequest, RuleDocUploadRequestSchema, RuleDocument, RuleDocumentSchema, RuleStoreBackendKind, STORAGE_DOMAIN, TOOL_NAMES, TRANSLATION_PROVIDER_NAME, TRANSLATION_ROUTE_PATHS, TRANSLATION_SKILL_NAME, TempDocxMetadata, TempDocxStore, ToolName, TranslationResultPayload, TranslationSourceType, apply, contentDispositionSafe, createTranslationRoutes, createTranslationTools, detectTranslationIntent, extractActorEmail, inject, name, registerTranslationPreStepHook, registerTranslationRoutes, registerTranslationSkillProvider, registerTranslationTools, toRuleDocSummary };
+export { API_PREFIX, API_ROUTES, ApiRoute, AppliedRuleDocRef, AppliedRuleDocRefSchema, AssembledRuleContext, Config, type ConnectionFetchRoute, DocumentBlock, IndexedGlossaryRow, IndexedGlossaryRowSchema, IngestedWebDocument, LlmTextRunner, PANEL_ID, PLUGIN_ID, PluginConfig, PostCheckIssue, PostCheckResult, RuleDocFormat, RuleDocFormatSchema, RuleDocRole, RuleDocRoleSchema, RuleDocSection, RuleDocSectionKind, RuleDocSectionKindSchema, RuleDocSectionPreview, RuleDocSectionPreviewSchema, RuleDocSectionSchema, RuleDocStore, RuleDocSummary, RuleDocSummarySchema, RuleDocUploadRequest, RuleDocUploadRequestSchema, RuleDocument, RuleDocumentSchema, RuleStoreBackendKind, STORAGE_DOMAIN, TOOL_NAMES, TRANSLATION_PROVIDER_NAME, TRANSLATION_ROUTE_PATHS, TRANSLATION_SKILL_NAME, TempDocxMetadata, TempDocxStore, ToolName, TranslationResultPayload, TranslationSourceType, apply, buildDownloadUrl, contentDispositionSafe, createTranslationRoutes, createTranslationTools, detectTranslationIntent, extractActorEmail, inject, name, registerTranslationPreStepHook, registerTranslationRoutes, registerTranslationSkillProvider, registerTranslationTools, toRuleDocSummary };

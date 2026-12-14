@@ -1076,6 +1076,79 @@ html[data-sg-style-dark] .gaip-tr-card,
   color: var(--gaip-tr-muted);
   font-size: 12px;
 }
+
+/* Turn-tail prominent download bar (outside collapsed tool accordion) */
+.gaip-tr-download-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  margin-bottom: 4px;
+}
+
+.gaip-tr-download-bar-item {
+  border: 1px solid var(--gaip-tr-accent-border);
+  border-radius: var(--gaip-tr-radius-sm);
+  background: var(--gaip-tr-surface);
+  color: var(--gaip-tr-fg);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: inherit;
+  animation: gaip-tr-fade-slide 160ms var(--gaip-tr-ease);
+}
+
+.gaip-tr-download-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gaip-tr-download-bar-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.gaip-tr-download-bar-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: var(--gaip-tr-accent-bg);
+  color: var(--gaip-tr-accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gaip-tr-download-bar-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gaip-tr-download-bar-filename {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--gaip-tr-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gaip-tr-download-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
 `
 
 /**

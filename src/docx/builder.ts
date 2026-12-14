@@ -365,8 +365,30 @@ export async function buildDocxFromMarkdown(opts: BuildDocxOptions): Promise<Uin
   return new Uint8Array(buffer)
 }
 
+const MAX_DOCX_STEM_LENGTH = 64
+
+/**
+ * Truncate a sanitized filename stem to at most `maxLen` characters at a word
+ * boundary (`_` or `-`) so Vietnamese/English words are never chopped mid-word.
+ * Only falls back to a hard slice if a single word itself exceeds `maxLen`.
+ */
+function truncateStemAtWordBoundary(stem: string, maxLen: number): string {
+  if (stem.length <= maxLen) return stem
+  const head = stem.slice(0, maxLen)
+  const nextChar = stem[maxLen]
+  if (nextChar === '_' || nextChar === '-') {
+    return head.replace(/[._-]+$/g, '')
+  }
+  const lastSep = Math.max(head.lastIndexOf('_'), head.lastIndexOf('-'))
+  if (lastSep > 0) {
+    return head.slice(0, lastSep).replace(/[._-]+$/g, '')
+  }
+  return head.replace(/[._-]+$/g, '')
+}
+
 /**
  * Generate a safe `.docx` download filename suffixed with `_<langCode>.docx`.
+ * Truncates long stems at word boundaries (max ~64 chars) without cutting words in half.
  */
 export function suggestDocxFileName(baseName: string | undefined, targetLang: string): string {
   const safeLang =
@@ -380,12 +402,13 @@ export function suggestDocxFileName(baseName: string | undefined, targetLang: st
     .replace(/^.*[\\/]/, '')
     .replace(/\.docx?$/i, '')
 
-  const sanitized = rawBase
+  const normalized = rawBase
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
     .replace(/\s+/g, '_')
     .replace(/_+/g, '_')
     .replace(/^[._-]+|[._-]+$/g, '')
-    .slice(0, 80)
+
+  const sanitized = truncateStemAtWordBoundary(normalized, MAX_DOCX_STEM_LENGTH)
 
   const stem = sanitized || 'translation'
   const suffix = `_${safeLang}`

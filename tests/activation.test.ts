@@ -207,6 +207,8 @@ describe('Dynamic Skill Provider & agent/pre-step Hook v0.2.0', () => {
       expect(reminderText).toContain('system-reminder')
       expect(reminderText).toContain('Guide dịch Việt – Anh')
       expect(reminderText).toContain(TOOL_NAMES.TRANSLATE_TEXT)
+      expect(reminderText).toContain('downloadUrl')
+      expect(reminderText).toContain('downloadId')
     }
 
     // 3. Same turn after a translation_* tool was already called -> no duplicate injection

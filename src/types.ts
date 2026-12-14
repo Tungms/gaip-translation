@@ -228,6 +228,7 @@ export type TranslationResultPayload =
       sourceName?: string
       downloadId?: string
       downloadFileName?: string
+      downloadUrl?: string
       paragraphCount?: number
       postCheck: PostCheckResult
       notice?: string
@@ -309,6 +310,11 @@ export interface TempDocxStore {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** Build the direct browser download URL for a temporary `.docx` artifact. */
+export function buildDownloadUrl(downloadId: string): string {
+  return `${API_ROUTES.DOWNLOAD}?id=${encodeURIComponent(downloadId)}`
+}
 
 /** Project a full RuleDocument into its lightweight RuleDocSummary representation. */
 export function toRuleDocSummary(doc: RuleDocument): RuleDocSummary {

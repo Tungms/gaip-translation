@@ -44,10 +44,17 @@ export interface ClientSlotsService {
   ) => () => void
 }
 
+export interface ClientUiConversationService {
+  events?: {
+    register: (definition: unknown) => () => void
+  }
+}
+
 export interface ClientContext {
   slots: ClientSlotsService
   layout?: ClientLayoutService
   locale?: ClientLocaleService
+  uiConversation?: ClientUiConversationService
   get?: (name: string) => unknown
   on?: (event: string, listener: (...args: unknown[]) => void) => () => void
   effect?: (fn: () => (() => void) | void, label?: string) => void
@@ -105,6 +112,7 @@ export interface RuleDocMutateResponse {
 export interface ExportDocxResponse {
   ok: true
   downloadId: string
+  downloadUrl?: string
   fileName: string
   sizeBytes: number
 }

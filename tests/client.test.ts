@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   apply,
   CHAT_TOOLVIEW_KEYS,
+  createTranslationTurnDefinition,
   createTranslator,
   DocViewerModal,
   extractTranslationPayload,
@@ -16,9 +17,13 @@ import {
   formatLangPair,
   guessLangPairFromFileName,
   inject,
+  selectTranslationTurnItems,
+  TRANSLATION_CSS,
+  TRANSLATION_TURN_DATA_KEY,
+  TRANSLATION_TURN_TAIL_ID,
   TranslationDashboard,
   TranslationToolCard,
-  TRANSLATION_CSS,
+  TranslationTurnTail,
 } from '../src/client/index.tsx'
 import type { ClientContext } from '../src/client/types.ts'
 import {
@@ -123,14 +128,15 @@ function collectFilesRecursive(dir: string): string[] {
 }
 
 describe('gaip-translation client entrypoint & slot registrations', () => {
-  it('exports inject as an array containing slots, layout, locale', () => {
+  it('exports inject as an array containing slots, layout, locale, uiConversation', () => {
     expect(Array.isArray(inject)).toBe(true)
-    expect([...inject]).toEqual(['slots', 'layout', 'locale'])
+    expect([...inject]).toEqual(['slots', 'layout', 'locale', 'uiConversation'])
   })
 
-  it('registers main, sidebar.panellist, and all 4 tool.call.toolview keys via ctx.slots', () => {
+  it('registers main, sidebar.panellist, all 4 tool.call.toolview keys, and conversation.chat.turnTail', () => {
     const registrations: Array<{ meta: Record<string, unknown>; component: unknown }> = []
     const effectCleanups: Array<() => void> = []
+    const registeredDefinitions: unknown[] = []
 
     const mockCtx: ClientContext = {
       slots: {
@@ -150,6 +156,14 @@ describe('gaip-translation client entrypoint & slot registrations', () => {
       locale: {
         getLocale: () => 'vi',
         register: vi.fn(() => () => {}),
+      },
+      uiConversation: {
+        events: {
+          register: (def) => {
+            registeredDefinitions.push(def)
+            return () => {}
+          },
+        },
       },
       effect: (fn) => {
         const cleanup = fn()
@@ -182,9 +196,111 @@ describe('gaip-translation client entrypoint & slot registrations', () => {
     ])
     expect(CHAT_TOOLVIEW_KEYS).toHaveLength(4)
 
+    const turnTailEntry = registrations.find((r) => r.meta.name === 'conversation.chat.turnTail')
+    expect(turnTailEntry?.meta.id).toBe(TRANSLATION_TURN_TAIL_ID)
+    expect(registeredDefinitions).toHaveLength(1)
+
     for (const cleanup of effectCleanups) {
       cleanup()
     }
+  })
+
+  it('folds translation tool results into turn.data and renders TranslationTurnTail outside the tool accordion', () => {
+    const def = createTranslationTurnDefinition()
+    expect(def.kind).toBe(TRANSLATION_TURN_DATA_KEY)
+
+    const startEvent = { type: 'turn/start', seq: 1, data: { turn: 3 } }
+    const startMatch = def.match(startEvent)
+    expect(startMatch).toEqual({ id: '3', role: 'start' })
+    let state = def.start({}, { ...startMatch!, event: startEvent })
+
+    const callEvent = {
+      type: 'tool/call',
+      seq: 2,
+      data: { turn: 3, callId: 'call-docx-1', name: TOOL_NAMES.TRANSLATE_DOCX },
+    }
+    const callMatch = def.match(callEvent)
+    expect(callMatch).toEqual({ id: '3', role: 'update' })
+    state = def.update({ state }, { ...callMatch!, event: callEvent })
+
+    const payload: TranslationResultPayload = {
+      ok: true,
+      sourceType: 'docx',
+      sourceLang: 'vi',
+      targetLang: 'en',
+      targetLangName: 'English',
+      mode: 'TRAVEL',
+      hasRuleSet: true,
+      appliedRuleDocs: [],
+      translatedText: 'Sun World Ba Na Hills',
+      notesToVerify: ['Verify exact opening date'],
+      sourceName: 'Ba_Na_Hills.docx',
+      downloadId: '11111111-2222-4333-8444-555555555555',
+      downloadFileName: 'Ba_Na_Hills_en.docx',
+      downloadUrl: '/api/gaip-translation/download?id=11111111-2222-4333-8444-555555555555',
+      postCheck: {
+        passed: true,
+        appliedGlossaryCount: 2,
+        matchedGlossaryTerms: ['Sun World'],
+        issues: [],
+      },
+    }
+
+    // Replacement surface copies must be ignored
+    const replacementEvent = {
+      type: 'tool/result',
+      seq: 3,
+      surfaceOp: { op: 'replace', start: 1, end: 2 },
+      data: {
+        turn: 3,
+        message: { source: { callId: 'call-docx-1' }, content: JSON.stringify(payload) },
+      },
+    }
+    expect(def.match(replacementEvent)).toBeNull()
+
+    const resultEvent = {
+      type: 'tool/result',
+      seq: 4,
+      surfaceOp: 'append',
+      data: {
+        turn: 3,
+        message: { source: { callId: 'call-docx-1' }, content: JSON.stringify(payload), isError: false },
+      },
+    }
+    const resultMatch = def.match(resultEvent)
+    expect(resultMatch).toEqual({ id: '3', role: 'update' })
+    state = def.update({ state }, { ...resultMatch!, event: resultEvent })
+
+    const locData = def.buildLocationData({ state }, 'turn', null)
+    expect(locData?.key).toBe(TRANSLATION_TURN_DATA_KEY)
+    expect(locData?.value.items).toHaveLength(1)
+
+    const turnOwner = {
+      seq: 5,
+      turn: {
+        end: { seq: 5 },
+        data: {
+          get: (key: string) => (key === TRANSLATION_TURN_DATA_KEY ? locData?.value : undefined),
+        },
+      },
+    }
+    expect(selectTranslationTurnItems(turnOwner)).toHaveLength(1)
+
+    const html = renderToStaticMarkup(React.createElement(TranslationTurnTail, turnOwner))
+    expect(html).toContain('data-gaip-tr-turn-tail="ready"')
+    expect(html).toContain('Ba_Na_Hills_en.docx')
+    expect(html).toContain('Tải xuống .docx')
+    expect(html).toContain('TRAVEL')
+    expect(html).toContain('1 điểm')
+
+    // Non-translation turn renders nothing
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(TranslationTurnTail, {
+        seq: 1,
+        turn: { data: { get: () => undefined } },
+      }),
+    )
+    expect(emptyHtml).toBe('')
   })
 })
 

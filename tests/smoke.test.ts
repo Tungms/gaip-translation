@@ -51,7 +51,7 @@ describe('Plugin entrypoints smoke tests', () => {
     expect(Array.isArray(clientPlugin.inject)).toBe(true)
     expect(clientPlugin.inject).not.toHaveProperty('required')
     expect(clientPlugin.inject).not.toHaveProperty('optional')
-    expect(clientPlugin.inject).toEqual(['slots', 'layout', 'locale'])
+    expect(clientPlugin.inject).toEqual(['slots', 'layout', 'locale', 'uiConversation'])
   })
 
   it('exposes frozen v0.2.0 plugin constants and API routes', () => {

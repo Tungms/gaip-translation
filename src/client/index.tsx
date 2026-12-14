@@ -2,11 +2,21 @@ import React from 'react'
 import { PANEL_ID, TOOL_NAMES } from '../types.ts'
 import { TranslationDashboard } from './components/TranslationDashboard.tsx'
 import { TranslationToolCard } from './components/TranslationToolCard.tsx'
+import {
+  TranslationTurnTail,
+  type TranslationTurnTailProps,
+} from './components/TranslationTurnTail.tsx'
 import { createTranslator, detectLocale, registerPluginLocales } from './i18n.ts'
 import { mountTranslationStyles } from './styles.ts'
-import type { ClientContext, ToolCardProps } from './types.ts'
+import {
+  createTranslationTurnDefinition,
+  selectTranslationTurnItems,
+  TRANSLATION_TURN_DATA_KEY,
+  TRANSLATION_TURN_TAIL_ID,
+} from './turn-tail.ts'
+import type { ClientContext, ClientUiConversationService, ToolCardProps } from './types.ts'
 
-export const inject = ['slots', 'layout', 'locale'] as const
+export const inject = ['slots', 'layout', 'locale', 'uiConversation'] as const
 
 export const CHAT_TOOLVIEW_KEYS = [
   TOOL_NAMES.TRANSLATE_TEXT,
@@ -53,6 +63,13 @@ export { mountTranslationStyles, STYLE_ELEMENT_ID, TRANSLATION_CSS } from './sty
 export { DocViewerModal } from './components/DocViewerModal.tsx'
 export { TranslationDashboard } from './components/TranslationDashboard.tsx'
 export { TranslationToolCard } from './components/TranslationToolCard.tsx'
+export { TranslationTurnTail } from './components/TranslationTurnTail.tsx'
+export {
+  createTranslationTurnDefinition,
+  selectTranslationTurnItems,
+  TRANSLATION_TURN_DATA_KEY,
+  TRANSLATION_TURN_TAIL_ID,
+} from './turn-tail.ts'
 
 export function TranslationNavIcon({
   size = 18,
@@ -112,9 +129,29 @@ function registerIntoSlot(
   }
 }
 
+function resolveUiConversation(
+  ctx: ClientContext,
+): ClientUiConversationService | undefined {
+  if (ctx.uiConversation && typeof ctx.uiConversation === 'object') {
+    return ctx.uiConversation
+  }
+  if (typeof ctx.get === 'function') {
+    try {
+      const service = ctx.get('uiConversation')
+      if (service && typeof service === 'object') {
+        return service as ClientUiConversationService
+      }
+    } catch (_err) {
+      // Optional uiConversation service unavailable in isolated runtime.
+    }
+  }
+  return undefined
+}
+
 /**
  * Client UI entrypoint for `@sungroup/gaip-translation`.
- * Mounts scoped styles, registers locales, Sidebar Rule Document Store, and inline chat tool cards.
+ * Mounts scoped styles, registers locales, Sidebar Rule Document Store, inline chat tool cards,
+ * and the prominent turn-tail `.docx` download bar outside the collapsed tool accordion.
  */
 export function apply(ctx: ClientContext): void {
   if (typeof ctx?.effect === 'function') {
@@ -125,6 +162,16 @@ export function apply(ctx: ClientContext): void {
     registerPluginLocales(ctx)
   }
 
+  const uiConversation = resolveUiConversation(ctx)
+  if (uiConversation?.events && typeof uiConversation.events.register === 'function') {
+    const registerDef = () => uiConversation.events!.register(createTranslationTurnDefinition())
+    if (typeof ctx?.effect === 'function') {
+      ctx.effect(registerDef, 'gaip-translation: turn-tail-definition')
+    } else {
+      registerDef()
+    }
+  }
+
   if (!ctx?.slots || typeof ctx.slots.register !== 'function') {
     return
   }
@@ -132,6 +179,8 @@ export function apply(ctx: ClientContext): void {
   const DashboardPage = () => React.createElement(TranslationDashboard, { ctx })
   const BoundToolCard = (props: ToolCardProps) =>
     React.createElement(TranslationToolCard, { ...props, ctx })
+  const BoundTurnTail = (props: TranslationTurnTailProps) =>
+    React.createElement(TranslationTurnTail, { ...props, ctx })
 
   registerIntoSlot(ctx, 'main', () =>
     ctx.slots.register(
@@ -166,4 +215,14 @@ export function apply(ctx: ClientContext): void {
       )
     }
   })
+
+  registerIntoSlot(ctx, 'conversation.chat.turnTail', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.chat.turnTail',
+        id: TRANSLATION_TURN_TAIL_ID,
+      },
+      BoundTurnTail,
+    ),
+  )
 }

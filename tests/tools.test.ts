@@ -321,7 +321,14 @@ describe('5 Global Host Tools v0.2.0 (src/tools/index.ts)', () => {
     expect(okPayload.notesToVerify).toEqual(['Verify opening date of the new attraction.'])
     expect(okPayload.downloadId).toBeTruthy()
     expect(okPayload.downloadFileName).toBe('press-release_en.docx')
+    expect(okPayload.downloadUrl).toBe(
+      `/api/gaip-translation/download?id=${encodeURIComponent(okPayload.downloadId!)}`,
+    )
     expect(okPayload.paragraphCount).toBeGreaterThan(0)
+    expect(okRes.content.length).toBe(2)
+    expect((okRes.content[1] as { text?: string }).text).toContain(
+      `[Tải xuống ${okPayload.downloadFileName}](${okPayload.downloadUrl})`,
+    )
 
     // Legacy .doc rejected cleanly
     const legacyRes = await runTool(docxTool, {
@@ -366,5 +373,10 @@ describe('5 Global Host Tools v0.2.0 (src/tools/index.ts)', () => {
     expect(payload.ok).toBe(true)
     expect(payload.downloadId).toBeTruthy()
     expect(payload.downloadFileName).toBe('ban-dich_en.docx')
+    expect(payload.downloadUrl).toBe(
+      `/api/gaip-translation/download?id=${encodeURIComponent(payload.downloadId!)}`,
+    )
+    expect(res.content.length).toBe(2)
+    expect((res.content[1] as { text?: string }).text).toContain(payload.downloadUrl!)
   })
 })

@@ -13,6 +13,7 @@ import {
 } from '../rules/index.ts'
 import {
   API_ROUTES,
+  buildDownloadUrl,
   RuleDocUploadRequestSchema,
   toRuleDocSummary,
   type RuleDocFormat,
@@ -670,6 +671,7 @@ export function createTranslationRoutes(
           return jsonResponse({
             ok: true,
             downloadId: meta.id,
+            downloadUrl: buildDownloadUrl(meta.id),
             fileName: meta.fileName,
             sizeBytes: meta.sizeBytes,
           })

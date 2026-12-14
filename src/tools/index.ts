@@ -19,6 +19,7 @@ import {
 } from '../ingest/index.ts'
 import { assembleRuleContext } from '../rules/index.ts'
 import {
+  buildDownloadUrl,
   TOOL_NAMES,
   toRuleDocSummary,
   type LlmTextRunner,
@@ -61,6 +62,33 @@ type JsonValue =
 /** Converts a typed plain result object into a strict JSON record for `defineTool` output validation. */
 function toJsonRecord(value: object): Record<string, JsonValue> {
   return JSON.parse(JSON.stringify(value)) as Record<string, JsonValue>
+}
+
+/**
+ * Render tool output for the model: always keep pure JSON as the first text part,
+ * and append a short presentation directive when a downloadable `.docx` artifact was created.
+ */
+function renderTranslationToolOutput(
+  value: Record<string, JsonValue>,
+): Array<{ type: 'text'; text: string }> {
+  const parts: Array<{ type: 'text'; text: string }> = [
+    { type: 'text', text: JSON.stringify(value) },
+  ]
+  if (
+    value.ok === true &&
+    typeof value.downloadUrl === 'string' &&
+    value.downloadUrl.length > 0
+  ) {
+    const fileName =
+      typeof value.downloadFileName === 'string' && value.downloadFileName.length > 0
+        ? value.downloadFileName
+        : 'translation.docx'
+    parts.push({
+      type: 'text',
+      text: `HƯỚNG DẪN TRÌNH BÀY: Tệp Word đã sẵn sàng tải xuống. BẮT BUỘC đặt ngay liên kết [Tải xuống ${fileName}](${value.downloadUrl}) ở đầu câu trả lời và nhắc người dùng có thể bấm nút Tải xuống .docx ngay bên dưới tin nhắn. KHÔNG in mã UUID downloadId trần.`,
+    })
+  }
+  return parts
 }
 
 function toErrorPayload(err: unknown): TranslationResultPayload {
@@ -190,6 +218,7 @@ async function runGoogleDocsDocxFlow(
       sourceName: fetched.fileName,
       downloadId: saved.id,
       downloadFileName: saved.fileName,
+      downloadUrl: buildDownloadUrl(saved.id),
       paragraphCount: translated.paragraphCount,
       postCheck: translated.postCheck,
       ...(!rules.hasRuleDocs ? { notice: buildNoRuleDocsNotice(rules.targetLang) } : {}),
@@ -312,7 +341,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     },
     output: {
       schema: { type: 'object', additionalProperties: true, properties: {} },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: (_args, value) => renderTranslationToolOutput(value as Record<string, JsonValue>),
       presentationMeta: (_args, value) => value,
     },
     async execute(args, exec) {
@@ -335,6 +364,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
 
           let downloadId: string | undefined
           let downloadFileName: string | undefined
+          let downloadUrl: string | undefined
 
           if (args.exportDocx) {
             const docxBuffer = await buildDocxFromMarkdown({
@@ -346,6 +376,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             const saved = await tempStore.save(docxBuffer, suggested)
             downloadId = saved.id
             downloadFileName = saved.fileName
+            downloadUrl = buildDownloadUrl(saved.id)
           }
 
           return {
@@ -363,6 +394,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             ...(args.title ? { title: args.title } : {}),
             ...(downloadId ? { downloadId } : {}),
             ...(downloadFileName ? { downloadFileName } : {}),
+            ...(downloadUrl ? { downloadUrl } : {}),
             postCheck,
             ...(!rules.hasRuleDocs
               ? { notice: buildNoRuleDocsNotice(rules.targetLang) }
@@ -416,7 +448,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     },
     output: {
       schema: { type: 'object', additionalProperties: true, properties: {} },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: (_args, value) => renderTranslationToolOutput(value as Record<string, JsonValue>),
       presentationMeta: (_args, value) => value,
     },
     async execute(args, exec) {
@@ -458,6 +490,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
 
           let downloadId: string | undefined
           let downloadFileName: string | undefined
+          let downloadUrl: string | undefined
 
           if (args.exportDocx) {
             const docxBuffer = await buildDocxFromMarkdown({
@@ -469,6 +502,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             const saved = await tempStore.save(docxBuffer, suggested)
             downloadId = saved.id
             downloadFileName = saved.fileName
+            downloadUrl = buildDownloadUrl(saved.id)
           }
 
           return {
@@ -487,6 +521,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             sourceName: ingested.url,
             ...(downloadId ? { downloadId } : {}),
             ...(downloadFileName ? { downloadFileName } : {}),
+            ...(downloadUrl ? { downloadUrl } : {}),
             postCheck,
             ...(!rules.hasRuleDocs
               ? { notice: buildNoRuleDocsNotice(rules.targetLang) }
@@ -539,7 +574,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     },
     output: {
       schema: { type: 'object', additionalProperties: true, properties: {} },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: (_args, value) => renderTranslationToolOutput(value as Record<string, JsonValue>),
       presentationMeta: (_args, value) => value,
     },
     async execute(args, exec) {
@@ -628,6 +663,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             sourceName: baseName,
             downloadId: saved.id,
             downloadFileName: saved.fileName,
+            downloadUrl: buildDownloadUrl(saved.id),
             paragraphCount: translated.paragraphCount,
             postCheck: translated.postCheck,
             ...(!rules.hasRuleDocs
@@ -678,7 +714,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     },
     output: {
       schema: { type: 'object', additionalProperties: true, properties: {} },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      render: (_args, value) => renderTranslationToolOutput(value as Record<string, JsonValue>),
       presentationMeta: (_args, value) => value,
     },
     async execute(args) {
@@ -710,6 +746,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             ...(args.title ? { title: args.title } : {}),
             downloadId: saved.id,
             downloadFileName: saved.fileName,
+            downloadUrl: buildDownloadUrl(saved.id),
             postCheck: EMPTY_POST_CHECK,
           }
         } catch (err) {

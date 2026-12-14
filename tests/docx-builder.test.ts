@@ -90,4 +90,33 @@ describe('suggestDocxFileName', () => {
     expect(suggestDocxFileName(undefined, 'ja')).toBe('translation_ja.docx')
     expect(suggestDocxFileName('../../../etc/passwd', 'vi')).toBe('passwd_vi.docx')
   })
+
+  it('truncates long Vietnamese filenames at word boundaries without cutting words mid-syllable', () => {
+    const longTitle =
+      'Thương hiệu công viên chủ đề Việt Nam duy nhất được gọi tên trong gợi ý du lịch cuối năm trên truyền hình Mỹ.docx'
+    const result = suggestDocxFileName(longTitle, 'en')
+    expect(result).toBe(
+      'Thương_hiệu_công_viên_chủ_đề_Việt_Nam_duy_nhất_được_gọi_tên_en.docx',
+    )
+    expect(result).not.toContain('_tr_en.docx')
+    expect(result.endsWith('_en.docx')).toBe(true)
+
+    const stem = result.replace(/_en\.docx$/, '')
+    expect(stem.length).toBeLessThanOrEqual(64)
+    expect(stem.endsWith('_')).toBe(false)
+    expect(stem.endsWith('-')).toBe(false)
+  })
+
+  it('handles hyphen boundaries and single unbroken tokens longer than the stem limit', () => {
+    const hyphenated =
+      'sun-world-ba-na-hills-golden-bridge-international-press-release-vietnam-tourism-2026.docx'
+    const hyphenResult = suggestDocxFileName(hyphenated, 'en')
+    expect(hyphenResult).toBe(
+      'sun-world-ba-na-hills-golden-bridge-international-press-release_en.docx',
+    )
+
+    const singleLongToken = `${'a'.repeat(90)}.docx`
+    const singleResult = suggestDocxFileName(singleLongToken, 'vi')
+    expect(singleResult).toBe(`${'a'.repeat(64)}_vi.docx`)
+  })
 })

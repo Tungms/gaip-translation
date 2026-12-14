@@ -204,7 +204,7 @@ function buildDynamicSkillContent(docs: readonly RuleDocument[]): string {
     '',
     '## Lưu ý trình bày kết quả',
     '- Luôn báo rõ cặp ngôn ngữ, chế độ dịch (nếu có), tên các tài liệu quy tắc đã áp dụng, cảnh báo hậu kiểm và danh sách `NOTES TO VERIFY` (nếu có).',
-    '- Với đầu vào `.docx` hoặc Google Docs, thẻ kết quả sẽ hiển thị nút **Tải xuống `.docx`** ngay trong cuộc chat.',
+    '- Khi kết quả dịch có `downloadUrl` và `downloadFileName`, **BẮT BUỘC** đặt ngay 1 liên kết tải tệp rõ ràng `[Tải xuống <downloadFileName>](<downloadUrl>)` ở đầu câu trả lời và nhắc người dùng có thể bấm nút **Tải xuống `.docx`** nổi ngay bên dưới tin nhắn. **TUYỆT ĐỐI KHÔNG** chỉ in mã UUID `downloadId` trần.',
   ].join('\n')
 }
 
@@ -217,6 +217,7 @@ function buildPreStepReminderText(docs: readonly RuleDocument[]): string {
     `- Đường dẫn web hoặc Google Docs công khai: \`${TOOL_NAMES.TRANSLATE_URL}\``,
     `- Tệp \`.docx\` đính kèm hoặc Google Docs: \`${TOOL_NAMES.TRANSLATE_DOCX}\``,
     `- Tra cứu quy tắc: \`${TOOL_NAMES.GET_RULES}\` | Xuất Word: \`${TOOL_NAMES.EXPORT_DOCX}\``,
+    '- Khi kết quả dịch có `downloadUrl` và `downloadFileName`, BẮT BUỘC đặt ngay liên kết `[Tải xuống <downloadFileName>](<downloadUrl>)` ở đầu câu trả lời (KHÔNG chỉ in mã UUID `downloadId` trần).',
     `Tài liệu quy tắc đang bật: ${summary}.`,
     '</system-reminder>',
   ].join('\n')
