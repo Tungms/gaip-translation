@@ -355,12 +355,10 @@ describe('formatting, language pair guessing & base64 helpers', () => {
 })
 
 describe('TranslationDashboard & DocViewerModal SSR', () => {
-  it('renders single-screen empty state with zero legacy tabs', () => {
+  it('renders single-screen empty state with zero legacy tabs and clean header', () => {
     const html = renderToStaticMarkup(
       React.createElement(TranslationDashboard, {
         initialDocs: [],
-        initialBackend: 'local',
-        initialActorEmail: 'local-user',
         skipInitialFetch: true,
       }),
     )
@@ -369,24 +367,38 @@ describe('TranslationDashboard & DocViewerModal SSR', () => {
     expect(html).toContain('data-gaip-tr-dropzone="section"')
     expect(html).toContain('data-gaip-tr-empty="store"')
     expect(html).toContain('Kho quy tắc dịch')
+    expect(html).toContain('Làm mới')
     expect(html).toContain('Nạp link')
+    // Header must not render redundant backend or actor email pills
+    expect(html).not.toContain('Cục bộ · Storage')
+    expect(html).not.toContain('Cloud Run · Firestore')
+    expect(html).not.toContain('local-user')
+    const headerMatch = html.match(/<header[^>]*>[\s\S]*?<\/header>/)
+    expect(headerMatch?.[0]).toContain('Làm mới')
+    expect(headerMatch?.[0]).not.toContain('gaip-tr-badge')
     // Must have ZERO legacy tabs
     expect(html).not.toContain('role="tablist"')
     expect(html).not.toContain('Glossary &amp; Từ cấm')
     expect(html).not.toContain('Thử dịch &amp; Lịch sử')
   })
 
-  it('renders populated Guide document card with stats, modes, dd/MM/yyyy date, and 3 actions', () => {
+  it('renders populated Guide document card with stats, modes, dd/MM/yyyy date, updatedBy, and 3 actions while keeping header clean', () => {
     const html = renderToStaticMarkup(
       React.createElement(TranslationDashboard, {
         initialDocs: [SAMPLE_GUIDE_SUMMARY],
-        initialBackend: 'firestore',
-        initialActorEmail: 'editor@sungroup.com.vn',
         skipInitialFetch: true,
       }),
     )
 
-    expect(html).toContain('Cloud Run · Firestore')
+    // Header has Refresh button only (no backend/email pills)
+    const headerMatch = html.match(/<header[^>]*>[\s\S]*?<\/header>/)
+    expect(headerMatch?.[0]).toContain('Làm mới')
+    expect(headerMatch?.[0]).not.toContain('Cloud Run · Firestore')
+    expect(headerMatch?.[0]).not.toContain('Cục bộ · Storage')
+    expect(headerMatch?.[0]).not.toContain('editor@sungroup.com.vn')
+    expect(headerMatch?.[0]).not.toContain('gaip-tr-badge')
+
+    // Document card still displays updatedBy email and metadata
     expect(html).toContain('editor@sungroup.com.vn')
     expect(html).toContain('Guide dịch Việt – Anh cho AI (chuẩn VietnamPlus/TTXVN)')
     expect(html).toContain('Việt → Anh')

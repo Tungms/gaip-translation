@@ -3,7 +3,6 @@ import {
   PANEL_ID,
   type RuleDocRole,
   type RuleDocSummary,
-  type RuleStoreBackendKind,
 } from '../../types.ts'
 import {
   deleteRuleDoc,
@@ -29,8 +28,6 @@ import { RuleDocsSkeleton, SpinnerIcon } from './Skeletons.tsx'
 export interface TranslationDashboardProps {
   ctx?: ClientContext
   initialDocs?: RuleDocSummary[]
-  initialBackend?: RuleStoreBackendKind
-  initialActorEmail?: string
   skipInitialFetch?: boolean
 }
 
@@ -54,15 +51,11 @@ interface BannerState {
 export function TranslationDashboard({
   ctx,
   initialDocs,
-  initialBackend = 'local',
-  initialActorEmail = 'local-user',
   skipInitialFetch = false,
 }: TranslationDashboardProps): React.ReactElement {
   const { locale, t } = useTranslator(ctx)
 
   const [docs, setDocs] = useState<RuleDocSummary[]>(initialDocs ?? [])
-  const [backend, setBackend] = useState<RuleStoreBackendKind>(initialBackend)
-  const [actorEmail, setActorEmail] = useState<string>(initialActorEmail)
   const [loading, setLoading] = useState(!skipInitialFetch && !initialDocs)
   const [banner, setBanner] = useState<BannerState | null>(null)
 
@@ -98,8 +91,6 @@ export function TranslationDashboard({
     try {
       const data = await fetchRuleDocs()
       setDocs(data.docs)
-      setBackend(data.backend)
-      setActorEmail(data.actorEmail || 'local-user')
     } catch (err) {
       setBanner({
         kind: 'danger',
@@ -400,16 +391,6 @@ export function TranslationDashboard({
           </div>
 
           <div className="gaip-tr-header-actions">
-            <span
-              className={`gaip-tr-badge ${backend === 'firestore' ? 'gaip-tr-badge-ok' : 'gaip-tr-badge-accent'}`}
-            >
-              {backend === 'firestore'
-                ? t('header.backendFirestore')
-                : t('header.backendLocal')}
-            </span>
-            <span className="gaip-tr-badge" title={t('header.actorLabel')}>
-              {actorEmail}
-            </span>
             <button
               type="button"
               className="gaip-tr-btn gaip-tr-btn-sm"

@@ -8,10 +8,7 @@
   },
   "header": {
     "title": "Translation Rule Store",
-    "subtitle": "Drag and drop rule files (.docx, .md, .txt) or paste a public Google Docs link to automatically apply them in every chat on GenAI Platform.",
-    "backendFirestore": "Cloud Run · Firestore",
-    "backendLocal": "Local · Storage",
-    "actorLabel": "Account"
+    "subtitle": "Drag and drop rule files (.docx, .md, .txt) or paste a public Google Docs link to automatically apply them in every chat on GenAI Platform."
   },
   "dropzone": {
     "title": "Drop a rule document here or click to choose a file",

@@ -8,10 +8,7 @@
   },
   "header": {
     "title": "Kho quy tắc dịch",
-    "subtitle": "Kéo-thả file quy tắc (.docx, .md, .txt) hoặc dán link Google Docs để tự động áp dụng khi dịch trong mọi cuộc chat trên GenAI Platform.",
-    "backendFirestore": "Cloud Run · Firestore",
-    "backendLocal": "Cục bộ · Storage",
-    "actorLabel": "Tài khoản"
+    "subtitle": "Kéo-thả file quy tắc (.docx, .md, .txt) hoặc dán link Google Docs để tự động áp dụng khi dịch trong mọi cuộc chat trên GenAI Platform."
   },
   "dropzone": {
     "title": "Kéo-thả file quy tắc vào đây hoặc bấm để chọn tệp",
