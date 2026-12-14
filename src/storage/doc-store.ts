@@ -50,8 +50,8 @@ export interface StorageDomainFacilityLike {
 }
 
 export const RULE_DOCS_DOMAIN_SPEC = {
-  name: STORAGE_DOMAIN,
-  version: 2,
+  name: FIRESTORE_RULE_DOCS_COLLECTION,
+  version: 1,
   tables: {
     rule_docs: { valueSchema: RuleDocumentSchema },
   },
