@@ -1,0 +1,115 @@
+{
+  "name": "@sungroup/gaip-translation",
+  "version": "0.1.0",
+  "description": "Plugin Dịch thuật theo Quy tắc & Xử lý tài liệu .docx cho GenAI Platform — quản trị Kho quy tắc 2 tầng, tự động kích hoạt trong mọi cuộc chat và dịch giữ nguyên định dạng OOXML.",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./client": "./lib/client.js",
+    "./icon": "./assets/icon.svg",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "locale",
+    "cordis.patch.yml",
+    "README.md",
+    "docs"
+  ],
+  "engines": {
+    "dsh": "^0.2.3-alpha.4"
+  },
+  "cordisHub": {
+    "category": "tools"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-tool",
+        "@deepseek-ai/dsh-client-connection"
+      ]
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build:host": "tsdown",
+    "build:client": "node scripts/build-client.mjs",
+    "build": "pnpm run build:host && pnpm run build:client",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.2.0-alpha.3",
+    "@deepseek-ai/dsh-agent-default-model": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-connection": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-home-paths": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-llm": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-storage-domain": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-system-prompt": "^0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "^0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "^3.20.0-alpha.3"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-agent-default-model": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-client-connection": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-home-paths": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-llm": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-storage-domain": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-system-prompt": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "docx": "^9.5.1",
+    "fast-xml-parser": "^5.2.5",
+    "fflate": "^0.8.2",
+    "zod": "4.6.6"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.3",
+    "@deepseek-ai/dsh-agent-default-model": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-client-connection": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-home-paths": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-storage-domain": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-system-prompt": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": "3.20.0-alpha.3",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "esbuild": "^0.25.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tsdown": "^0.16.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.4"
+  },
+  "license": "UNLICENSED"
+}

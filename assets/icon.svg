@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <linearGradient id="gaip-trans-bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E3A5F"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="gaip-trans-gold" x1="16" y1="16" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F6C453"/>
+      <stop offset="100%" stop-color="#D97706"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="url(#gaip-trans-bg)"/>
+  <rect x="5" y="5" width="54" height="54" rx="13" stroke="#334155" stroke-width="1.5"/>
+  <!-- Source language card -->
+  <rect x="13" y="14" width="21" height="21" rx="5" fill="#1E293B" stroke="url(#gaip-trans-gold)" stroke-width="2"/>
+  <path d="M19.5 29L23.5 19L27.5 29M20.8 26H26.2" stroke="#F8FAFC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Target rulebook card -->
+  <rect x="30" y="29" width="21" height="21" rx="5" fill="url(#gaip-trans-gold)"/>
+  <path d="M35.5 36.5H45.5M35.5 40.5H43M35.5 44.5H40.5" stroke="#0F172A" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Directional translation arcs -->
+  <path d="M38 18C43 18 46 21 46 25" stroke="#93C5FD" stroke-width="2" stroke-linecap="round"/>
+  <path d="M43.5 23.2L46 25.5L48.2 22.8" stroke="#93C5FD" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M26 46C21 46 18 43 18 39" stroke="#F6C453" stroke-width="2" stroke-linecap="round"/>
+  <path d="M15.8 41.2L18 38.5L20.5 40.8" stroke="#F6C453" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

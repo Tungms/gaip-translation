@@ -1,0 +1,9 @@
+# Layer applied when a GenAI Platform profile lists this bundle.
+- insert:
+    - id: gaip-translation
+      name: '@sungroup/gaip-translation'
+      config:
+        storageMode: 'auto'
+        gcpProjectId: ''
+        firestoreDatabase: '(default)'
+        tempDocxTtlHours: 24
