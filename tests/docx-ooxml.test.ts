@@ -1,27 +1,40 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { XMLValidator } from 'fast-xml-parser'
-import type { EffectiveRules, LlmTextRunner } from '../src/types.ts'
+import type { AssembledRuleContext, LlmTextRunner } from '../src/types.ts'
 import { DocxError, translateDocxBuffer } from '../src/docx/index.ts'
 import { isAbortError } from '../src/engine/index.ts'
 
-const rules: EffectiveRules = {
-  langCode: 'en',
-  displayName: 'English',
-  hasRuleSet: true,
-  styleGuidelines: ['Keep tone professional.'],
-  formattingRules: [],
-  glossary: [
+const rules: AssembledRuleContext = {
+  sourceLang: 'vi',
+  targetLang: 'en',
+  targetLangName: 'English',
+  requestedMode: 'NEWS',
+  hasRuleDocs: true,
+  appliedDocs: [
     {
-      id: 'g1',
-      source: 'Sun Group',
-      target: 'Sun Group',
-      keepOriginal: true,
-      caseSensitive: true,
+      id: 'doc-vi-en',
+      title: 'Sun Group VI-EN Rules',
+      fileName: 'rules.docx',
+      role: 'rule',
+      sourceLang: 'vi',
+      targetLang: 'en',
+      detectedModes: ['NEWS', 'TRAVEL'],
     },
   ],
-  doNotUse: [],
-  examples: [],
+  systemInstructions: 'Keep tone professional and preserve Sun Group brand names.',
+  matchedTerms: [
+    {
+      source: 'Sun Group',
+      target: 'Sun Group',
+      sectionHeading: 'Brand Glossary',
+      keepOriginal: true,
+    },
+  ],
+  avoidTerms: [],
+  expectsNotesToVerify: true,
 }
 
 const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02])
@@ -66,6 +79,24 @@ function createEchoBatchLlm(transform: (text: string) => string): LlmTextRunner 
       return JSON.stringify(parsed.paragraphs.map(transform))
     }),
   }
+}
+
+async function findFileByNormalizedName(
+  dir: string,
+  targetName: string,
+): Promise<string | null> {
+  try {
+    const entries = await fs.readdir(dir)
+    const targetNfc = targetName.normalize('NFC')
+    for (const entry of entries) {
+      if (entry.normalize('NFC') === targetNfc) {
+        return path.join(dir, entry)
+      }
+    }
+  } catch {
+    // Directory inaccessible or missing; skip real-file test gracefully
+  }
+  return null
 }
 
 describe('translateDocxBuffer', () => {
@@ -119,6 +150,7 @@ describe('translateDocxBuffer', () => {
     const result = await translateDocxBuffer(input, rules, llm)
 
     expect(result.paragraphCount).toBe(6)
+    expect(result.notesToVerify).toEqual([])
     expect(result.postCheck.passed).toBe(true)
     expect(result.postCheck.appliedGlossaryCount).toBe(1)
 
@@ -150,6 +182,49 @@ describe('translateDocxBuffer', () => {
     expect(outHeaderXml).toContain('[EN] Tiêu đề đầu trang')
     expect(outFooterXml).toContain('[EN] Chân trang tài liệu')
     expect(outFootnotesXml).toContain('[EN] Chú thích số 1')
+  })
+
+  it('parses { translations, notesToVerify } across batches, deduplicates notes, and never pollutes .docx content', async () => {
+    const bodyXml = Array.from(
+      { length: 6 },
+      (_v, idx) => `<w:p><w:r><w:t>Đoạn ${idx + 1} của Sun Group</w:t></w:r></w:p>`,
+    ).join('')
+    const input = buildSampleDocx(bodyXml)
+
+    let batchCall = 0
+    const llm: LlmTextRunner = {
+      generateText: vi.fn(async ({ prompt }) => {
+        batchCall += 1
+        const parsed = JSON.parse(prompt) as { paragraphs: string[] }
+        return JSON.stringify({
+          translations: parsed.paragraphs.map((p) => `[EN] ${p}`),
+          notesToVerify:
+            batchCall === 1
+              ? ['- Verify TV broadcast date.', 'Confirm park award name.']
+              : ['Verify TV broadcast date.', '* Check visitor statistic source.'],
+        })
+      }),
+    }
+
+    const result = await translateDocxBuffer(input, rules, llm, {
+      batchSize: 3,
+      concurrency: 1,
+    })
+
+    expect(result.paragraphCount).toBe(6)
+    expect(result.notesToVerify).toEqual([
+      'Verify TV broadcast date.',
+      'Confirm park award name.',
+      'Check visitor statistic source.',
+    ])
+
+    const outDocXml = strFromU8(unzipSync(result.outputBuffer)['word/document.xml'])
+    expect(XMLValidator.validate(outDocXml)).toBe(true)
+    expect(outDocXml).toContain('[EN] Đoạn 1 của Sun Group')
+    expect(outDocXml).toContain('[EN] Đoạn 6 của Sun Group')
+    expect(outDocXml).not.toContain('NOTES TO VERIFY')
+    expect(outDocXml).not.toContain('Verify TV broadcast date.')
+    expect(outDocXml).not.toContain('Confirm park award name.')
   })
 
   it('falls back cleanly to dominant style run without leaking <g> tags when LLM corrupts tags', async () => {
@@ -266,5 +341,49 @@ describe('translateDocxBuffer', () => {
     await expect(translateDocxBuffer(brokenXmlDocx, rules, dummyLlm)).rejects.toSatisfy(
       (err: unknown) => err instanceof DocxError && err.code === 'INVALID_DOCX',
     )
+  })
+
+  it('preserves all 5 images, translates all 22 paragraphs, and returns clean notesToVerify on real article .docx when present', async () => {
+    const targetFileName =
+      'Thương hiệu công viên chủ đề Việt Nam duy nhất được gọi tên trong gợi ý du lịch cuối năm trên truyền hình Mỹ.docx'
+    const found = await findFileByNormalizedName('/Users/tungms/Downloads', targetFileName)
+
+    if (found) {
+      const inputBuffer = new Uint8Array(await fs.readFile(found))
+      const mockLlm: LlmTextRunner = {
+        generateText: vi.fn(async ({ prompt }) => {
+          const parsed = JSON.parse(prompt) as { paragraphs: string[] }
+          return JSON.stringify({
+            translations: parsed.paragraphs.map((p) => {
+              if (p.includes('<g id=')) {
+                return p.replace(/>([^<]+)</g, '>[EN] $1<')
+              }
+              return `[EN] ${p}`
+            }),
+            notesToVerify: [
+              'Verify US television broadcast channel and air date.',
+              'Confirm official Sun World brand naming across all parks.',
+            ],
+          })
+        }),
+      }
+
+      const result = await translateDocxBuffer(inputBuffer, rules, mockLlm)
+      expect(result.paragraphCount).toBe(22)
+      expect(result.notesToVerify).toEqual([
+        'Verify US television broadcast channel and air date.',
+        'Confirm official Sun World brand naming across all parks.',
+      ])
+
+      const outFiles = unzipSync(result.outputBuffer)
+      const outDocXml = strFromU8(outFiles['word/document.xml'])
+      expect(XMLValidator.validate(outDocXml)).toBe(true)
+
+      const drawingMatches = outDocXml.match(/<w:drawing\b/g) ?? []
+      expect(drawingMatches).toHaveLength(5)
+      expect(outDocXml).not.toContain('NOTES TO VERIFY')
+      expect(outDocXml).not.toContain('Verify US television broadcast channel and air date.')
+      expect(outDocXml).not.toContain('<g id=')
+    }
   })
 })

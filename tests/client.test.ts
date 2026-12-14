@@ -1,74 +1,126 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import {
   apply,
   CHAT_TOOLVIEW_KEYS,
+  createTranslator,
+  DocViewerModal,
   extractTranslationPayload,
-  formatVnDate,
-  formatVnDateTime,
+  fileToBase64,
+  formatBytes,
+  formatDateTimeVi,
+  formatDateVi,
+  formatLangPair,
+  guessLangPairFromFileName,
   inject,
-  serializeGlossaryCsv,
-  serializeGlossaryJson,
   TranslationDashboard,
   TranslationToolCard,
   TRANSLATION_CSS,
 } from '../src/client/index.tsx'
 import type { ClientContext } from '../src/client/types.ts'
-import { PANEL_ID, TOOL_NAMES, type LanguageRuleSet, type TranslationResultPayload } from '../src/types.ts'
+import {
+  PANEL_ID,
+  TOOL_NAMES,
+  type RuleDocSummary,
+  type RuleDocument,
+  type TranslationResultPayload,
+} from '../src/types.ts'
 
-const SAMPLE_LANGUAGES: LanguageRuleSet[] = [
-  {
-    langCode: 'en',
-    displayName: 'English',
-    enabled: true,
-    styleGuidelines: ['Use formal corporate tone'],
-    formattingRules: ['Use dd/MM/yyyy for Vietnamese dates'],
-    doNotUse: [
-      {
-        id: 'dnu_1',
-        term: 'sun conglomerate',
-        replacement: 'Sun Group',
-        note: 'Brand rule',
-      },
-    ],
-    glossary: [
-      {
-        id: 'gl_1',
-        source: 'Sun Group',
-        target: 'Sun Group',
-        keepOriginal: true,
-        caseSensitive: true,
-        note: 'Brand name',
-      },
-    ],
-    examples: [
-      {
-        id: 'ex_1',
-        source: 'Tập đoàn Sun Group khai trương khu nghỉ dưỡng mới.',
-        target: 'Sun Group launches a new resort.',
-      },
-    ],
-    contexts: [
-      {
-        id: 'ctx_pr',
-        name: 'Báo chí / PR',
-        triggerKeywords: ['báo chí', 'PR'],
-        extraStyleGuidelines: ['Concise AP-style headlines'],
-        extraFormattingRules: [],
-        glossaryOverrides: [],
-        doNotUseOverrides: [],
-        examples: [],
-        updatedBy: 'editor@sungroup.com.vn',
-        updatedAt: '2026-12-14T08:30:00.000Z',
-      },
-    ],
-    updatedBy: 'admin@sungroup.com.vn',
-    updatedAt: '2026-12-14T09:00:00.000Z',
-  },
-]
+const SAMPLE_GUIDE_SUMMARY: RuleDocSummary = {
+  id: 'doc_vi_en_guide',
+  title: 'Guide dịch Việt – Anh cho AI (chuẩn VietnamPlus/TTXVN)',
+  fileName: 'Guide_dich_Viet-Anh_TTXVN.docx',
+  sourceLang: 'vi',
+  targetLang: 'en',
+  role: 'rule',
+  format: 'docx',
+  enabled: true,
+  detectedModes: ['NEWS', 'TRAVEL'],
+  totalChars: 48200,
+  sectionsCount: 12,
+  tablesCount: 35,
+  tableRowsCount: 410,
+  termsCount: 410,
+  sectionsPreview: [
+    {
+      id: 'sec_1',
+      heading: '1. Nguyên tắc biên tập cốt lõi',
+      level: 1,
+      chars: 2400,
+      tablesCount: 1,
+      tableRowsCount: 12,
+      kind: 'core',
+    },
+  ],
+  updatedBy: 'editor@sungroup.com.vn',
+  updatedAt: '2026-12-14T08:30:00.000Z',
+}
+
+const SAMPLE_FULL_DOC: RuleDocument = {
+  id: 'doc_vi_en_guide',
+  title: 'Guide dịch Việt – Anh cho AI (chuẩn VietnamPlus/TTXVN)',
+  fileName: 'Guide_dich_Viet-Anh_TTXVN.docx',
+  sourceLang: 'vi',
+  targetLang: 'en',
+  role: 'rule',
+  format: 'docx',
+  enabled: true,
+  rawMarkdown: '# 1. Nguyên tắc cốt lõi\n\nGiữ nguyên tên thương hiệu Sun Group.',
+  sections: [
+    {
+      id: 'sec_1',
+      heading: '1. Nguyên tắc cốt lõi',
+      level: 1,
+      markdown: 'Giữ nguyên tên thương hiệu.\n\n| Nguồn | Đích |\n| --- | --- |\n| Sun Group | Sun Group |',
+      chars: 95,
+      tablesCount: 1,
+      tableRowsCount: 1,
+      kind: 'core',
+    },
+    {
+      id: 'sec_2',
+      heading: '2. Bảng thuật ngữ du lịch',
+      level: 1,
+      markdown: '- Cáp treo: cable car\n- Khu nghỉ dưỡng: resort',
+      chars: 52,
+      tablesCount: 0,
+      tableRowsCount: 0,
+      kind: 'glossary',
+    },
+  ],
+  indexedTerms: [
+    {
+      source: 'Sun Group',
+      target: 'Sun Group',
+      sectionHeading: '1. Nguyên tắc cốt lõi',
+      keepOriginal: true,
+    },
+  ],
+  detectedModes: ['NEWS', 'TRAVEL'],
+  totalChars: 48200,
+  sectionsCount: 2,
+  tablesCount: 1,
+  tableRowsCount: 1,
+  updatedBy: 'editor@sungroup.com.vn',
+  updatedAt: '2026-12-14T08:30:00.000Z',
+}
+
+function collectFilesRecursive(dir: string): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir)) {
+    const fullPath = join(dir, entry)
+    const st = statSync(fullPath)
+    if (st.isDirectory()) {
+      out.push(...collectFilesRecursive(fullPath))
+    } else if (st.isFile()) {
+      out.push(fullPath)
+    }
+  }
+  return out
+}
 
 describe('gaip-translation client entrypoint & slot registrations', () => {
   it('exports inject as an array containing slots, layout, locale', () => {
@@ -136,27 +188,119 @@ describe('gaip-translation client entrypoint & slot registrations', () => {
   })
 })
 
-describe('date formatting & glossary serialization helpers', () => {
-  it('formats Vietnamese dates as dd/MM/yyyy and timestamps as dd/MM/yyyy HH:mm', () => {
-    expect(formatVnDate('2026-04-09')).toBe('09/04/2026')
-    expect(formatVnDate(new Date(2026, 11, 5))).toBe('05/12/2026')
-    expect(formatVnDate('')).toBe('—')
-    expect(formatVnDate('invalid')).toBe('—')
+describe('formatting, language pair guessing & base64 helpers', () => {
+  it('formats Vietnamese dates, timestamps, byte sizes, and language pairs', () => {
+    expect(formatDateVi('2026-04-09')).toBe('09/04/2026')
+    expect(formatDateVi(new Date(2026, 11, 5))).toBe('05/12/2026')
+    expect(formatDateVi('')).toBe('—')
+    expect(formatDateVi('invalid')).toBe('—')
 
     const localDate = new Date(2026, 0, 7, 8, 5)
-    expect(formatVnDateTime(localDate)).toBe('07/01/2026 08:05')
+    expect(formatDateTimeVi(localDate)).toBe('07/01/2026 08:05')
+
+    expect(formatBytes(0)).toBe('0 B')
+    expect(formatBytes(512)).toBe('512 B')
+    expect(formatBytes(2048)).toBe('2.0 KB')
+    expect(formatBytes(48200)).toBe('47 KB')
+    expect(formatBytes(1_572_864)).toBe('1.5 MB')
+
+    expect(formatLangPair('vi', 'en')).toBe('Việt → Anh')
+    expect(formatLangPair('auto', 'ja')).toBe('Tự động → Nhật')
+    expect(formatLangPair('vi', 'en', 'en')).toBe('Vietnamese → English')
   })
 
-  it('serializes glossary entries to CSV and JSON cleanly', () => {
-    const csv = serializeGlossaryCsv(SAMPLE_LANGUAGES[0].glossary)
-    expect(csv).toContain('source,target,keepOriginal,caseSensitive,note')
-    expect(csv).toContain('Sun Group,Sun Group,true,true,Brand name')
+  it('guesses source and target language pairs from file names', () => {
+    expect(guessLangPairFromFileName('Guide dịch Việt – Anh.docx')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'en',
+    })
+    expect(guessLangPairFromFileName('Quy-tac-Viet-Trung-2026.md')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'zh',
+    })
+    expect(guessLangPairFromFileName('Anh_Viet_Press.txt')).toEqual({
+      sourceLang: 'en',
+      targetLang: 'vi',
+    })
+    expect(guessLangPairFromFileName('general-notes.md')).toBeNull()
+  })
 
-    const json = serializeGlossaryJson(SAMPLE_LANGUAGES[0].glossary)
-    const parsed = JSON.parse(json) as Array<{ source: string; keepOriginal: boolean }>
-    expect(parsed).toHaveLength(1)
-    expect(parsed[0].source).toBe('Sun Group')
-    expect(parsed[0].keepOriginal).toBe(true)
+  it('encodes multi-chunk binary files to base64 safely without stack overflow', async () => {
+    const bytes = new Uint8Array(24_000)
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = i % 251
+    }
+    const file = new File([bytes], 'large-guide.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    })
+    const encoded = await fileToBase64(file)
+    expect(encoded).toBe(Buffer.from(bytes).toString('base64'))
+  })
+})
+
+describe('TranslationDashboard & DocViewerModal SSR', () => {
+  it('renders single-screen empty state with zero legacy tabs', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TranslationDashboard, {
+        initialDocs: [],
+        initialBackend: 'local',
+        initialActorEmail: 'local-user',
+        skipInitialFetch: true,
+      }),
+    )
+
+    expect(html).toContain('data-gaip-tr-dashboard="root"')
+    expect(html).toContain('data-gaip-tr-dropzone="section"')
+    expect(html).toContain('data-gaip-tr-empty="store"')
+    expect(html).toContain('Kho quy tắc dịch')
+    expect(html).toContain('Nạp link')
+    // Must have ZERO legacy tabs
+    expect(html).not.toContain('role="tablist"')
+    expect(html).not.toContain('Glossary &amp; Từ cấm')
+    expect(html).not.toContain('Thử dịch &amp; Lịch sử')
+  })
+
+  it('renders populated Guide document card with stats, modes, dd/MM/yyyy date, and 3 actions', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(TranslationDashboard, {
+        initialDocs: [SAMPLE_GUIDE_SUMMARY],
+        initialBackend: 'firestore',
+        initialActorEmail: 'editor@sungroup.com.vn',
+        skipInitialFetch: true,
+      }),
+    )
+
+    expect(html).toContain('Cloud Run · Firestore')
+    expect(html).toContain('editor@sungroup.com.vn')
+    expect(html).toContain('Guide dịch Việt – Anh cho AI (chuẩn VietnamPlus/TTXVN)')
+    expect(html).toContain('Việt → Anh')
+    expect(html).toContain('NEWS')
+    expect(html).toContain('TRAVEL')
+    expect(html).toContain('12 mục · 35 bảng · 410 thuật ngữ')
+    expect(html).toContain('14/12/2026')
+    expect(html).toContain('Xem nội dung')
+    expect(html).toContain('Thay bản mới')
+    expect(html).toContain('Xóa')
+    expect(html).not.toContain('role="tablist"')
+  })
+
+  it('renders DocViewerModal with TOC, search box, and extracted markdown table', () => {
+    const t = createTranslator('vi')
+    const html = renderToStaticMarkup(
+      React.createElement(DocViewerModal, {
+        docId: SAMPLE_FULL_DOC.id,
+        initialDoc: SAMPLE_FULL_DOC,
+        locale: 'vi',
+        t,
+        onClose: () => {},
+      }),
+    )
+
+    expect(html).toContain('data-gaip-tr-viewer="modal"')
+    expect(html).toContain('1. Nguyên tắc cốt lõi')
+    expect(html).toContain('2. Bảng thuật ngữ du lịch')
+    expect(html).toContain('<table')
+    expect(html).toContain('Sun Group')
   })
 })
 
@@ -164,12 +308,27 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
   const successPayload: TranslationResultPayload = {
     ok: true,
     sourceType: 'docx',
+    sourceLang: 'vi',
     targetLang: 'en',
     targetLangName: 'English',
-    contextId: 'ctx_pr',
-    contextName: 'Báo chí / PR',
+    mode: 'NEWS',
     hasRuleSet: true,
+    appliedRuleDocs: [
+      {
+        id: 'doc_vi_en_guide',
+        title: 'Guide dịch Việt – Anh cho AI (chuẩn VietnamPlus/TTXVN)',
+        fileName: 'Guide_dich_Viet-Anh_TTXVN.docx',
+        role: 'rule',
+        sourceLang: 'vi',
+        targetLang: 'en',
+        detectedModes: ['NEWS', 'TRAVEL'],
+      },
+    ],
     translatedText: 'Sun Group officially opens the new resort.',
+    notesToVerify: [
+      'Kiểm chứng chức danh chính thức của lãnh đạo UBND tỉnh Quảng Ninh.',
+      'Xác nhận số liệu tổng mức đầu tư 2.500 tỷ VND.',
+    ],
     downloadId: '11111111-2222-3333-4444-555555555555',
     downloadFileName: 'press-release-en.docx',
     paragraphCount: 12,
@@ -183,7 +342,7 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
           term: 'sun conglomerate',
           replacement: 'Sun Group',
           count: 1,
-          detail: 'Detected forbidden term',
+          detail: 'Detected avoided term',
         },
       ],
     },
@@ -193,13 +352,16 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
     ok: false,
     errorCode: 'GDOCS_PRIVATE',
     error: 'Không thể truy cập tài liệu Google Docs này.',
-    recoveryHint: 'Vui lòng bật chia sẻ "Anyone with the link" hoặc tải xuống tệp .docx rồi kéo vào chat.',
+    recoveryHint:
+      'Vui lòng bật chia sẻ "Anyone with the link" hoặc tải xuống tệp .docx rồi kéo vào chat.',
   }
 
   it('extracts payload from block.meta, JSON string block.content, and content array', () => {
-    expect(extractTranslationPayload({ meta: successPayload as unknown as Record<string, unknown> })).toEqual(
-      successPayload,
-    )
+    expect(
+      extractTranslationPayload({
+        meta: successPayload as unknown as Record<string, unknown>,
+      }),
+    ).toEqual(successPayload)
     expect(extractTranslationPayload({ content: JSON.stringify(successPayload) })).toEqual(
       successPayload,
     )
@@ -210,7 +372,7 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
     ).toEqual(errorPayload)
   })
 
-  it('renders preparing, start, result (ok + warnings), result (on-demand export), and error phases via SSR', () => {
+  it('renders loading, result (appliedRuleDocs + notesToVerify + download), on-demand export, and error phases', () => {
     const preparingHtml = renderToStaticMarkup(
       React.createElement(TranslationToolCard, {
         phase: 'preparing',
@@ -236,16 +398,19 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
       }),
     )
     expect(resultDocxHtml).toContain('Tệp .docx')
-    expect(resultDocxHtml).toContain('English (en)')
-    expect(resultDocxHtml).toContain('Báo chí / PR')
+    expect(resultDocxHtml).toContain('Việt → Anh')
+    expect(resultDocxHtml).toContain('NEWS')
+    expect(resultDocxHtml).toContain('Guide dịch Việt – Anh cho AI (chuẩn VietnamPlus/TTXVN)')
+    expect(resultDocxHtml).toContain('Cần biên tập viên kiểm chứng (NOTES TO VERIFY)')
+    expect(resultDocxHtml).toContain('Kiểm chứng chức danh chính thức của lãnh đạo UBND tỉnh Quảng Ninh.')
     expect(resultDocxHtml).toContain('Tải xuống .docx')
     expect(resultDocxHtml).toContain('press-release-en.docx')
     expect(resultDocxHtml).toContain('sun conglomerate')
-    expect(resultDocxHtml).toContain('Sun Group')
 
     const textResultPayload: TranslationResultPayload = {
       ...successPayload,
       sourceType: 'text',
+      notesToVerify: [],
       downloadId: undefined,
       downloadFileName: undefined,
       postCheck: {
@@ -264,6 +429,7 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
     )
     expect(resultTextHtml).toContain('Xuất &amp; Tải .docx')
     expect(resultTextHtml).toContain('Tuân thủ hậu kiểm')
+    expect(resultTextHtml).not.toContain('NOTES TO VERIFY')
 
     const errorHtml = renderToStaticMarkup(
       React.createElement(TranslationToolCard, {
@@ -277,31 +443,15 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
   })
 })
 
-describe('TranslationDashboard SSR & locale branding checks', () => {
-  it('renders all 3 dashboard tabs cleanly with SSR without runtime errors', () => {
-    for (const tab of ['languages', 'glossary', 'testAndAudit'] as const) {
-      const html = renderToStaticMarkup(
-        React.createElement(TranslationDashboard, {
-          initialTab: tab,
-          initialLanguages: SAMPLE_LANGUAGES,
-          initialBackend: 'firestore',
-          initialActorEmail: 'editor@sungroup.com.vn',
-          skipInitialFetch: true,
-        }),
-      )
-      expect(html).toContain('data-gaip-tr-dashboard="root"')
-      expect(html).toContain('Cloud Run · Firestore')
-      expect(html).toContain('editor@sungroup.com.vn')
-    }
-  })
-
+describe('styles & brand audit', () => {
   it('includes leading clearance and dark/light tokens in scoped styles', () => {
     expect(TRANSLATION_CSS).toContain('--dsh-frame-leading-clearance')
     expect(TRANSLATION_CSS).toContain('body[data-ds-dark-theme]')
-    expect(TRANSLATION_CSS).toContain('.gaip-tr-skeleton')
+    expect(TRANSLATION_CSS).toContain('.gaip-tr-dropzone')
+    expect(TRANSLATION_CSS).toContain('.gaip-tr-notes-box')
   })
 
-  it('contains zero forbidden brand strings in locale/vi.json and locale/en.json', () => {
+  it('contains zero forbidden brand strings across locale/vi.json, locale/en.json, and src/client/**', () => {
     const rootDir = resolve(process.cwd())
     const viContent = readFileSync(resolve(rootDir, 'locale/vi.json'), 'utf8')
     const enContent = readFileSync(resolve(rootDir, 'locale/en.json'), 'utf8')
@@ -311,6 +461,15 @@ describe('TranslationDashboard SSR & locale branding checks', () => {
       expect(content).not.toMatch(/Harness/i)
       expect(content).not.toMatch(/\bDSH\b/)
       expect(content).toContain('GenAI Platform')
+    }
+
+    const clientFiles = collectFilesRecursive(resolve(rootDir, 'src/client'))
+    expect(clientFiles.length).toBeGreaterThan(0)
+    for (const filePath of clientFiles) {
+      const content = readFileSync(filePath, 'utf8')
+      expect(content, `Forbidden "DeepSeek" in ${filePath}`).not.toMatch(/DeepSeek/i)
+      expect(content, `Forbidden "Harness" in ${filePath}`).not.toMatch(/Harness/i)
+      expect(content, `Forbidden "DSH" in ${filePath}`).not.toMatch(/\bDSH\b/)
     }
   })
 })

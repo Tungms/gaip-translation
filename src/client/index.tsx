@@ -18,26 +18,27 @@ export const CHAT_TOOLVIEW_KEYS = [
 export {
   API_BASE,
   ClientApiError,
-  deleteContextProfile,
-  deleteLanguageRuleSet,
-  exportDocx,
-  fetchAuditLog,
-  fetchRules,
-  importGlossary,
-  runTestTranslate,
-  saveContextProfile,
-  saveLanguageRuleSet,
+  deleteRuleDoc,
+  exportDocxOnDemand,
+  fetchRuleDocDetail,
+  fetchRuleDocs,
+  fileToBase64,
+  toggleRuleDoc,
   triggerDocxDownload,
-  triggerTextFileDownload,
+  uploadRuleDoc,
 } from './api.ts'
 export {
   extractBlockFallbackText,
   extractTranslationPayload,
-  formatVnDate,
-  formatVnDateTime,
-  generateClientId,
-  serializeGlossaryCsv,
-  serializeGlossaryJson,
+  formatBytes,
+  formatDateTimeVi,
+  formatDateVi,
+  formatLangPair,
+  getLangFullName,
+  getLangShortName,
+  guessLangPairFromFileName,
+  SOURCE_LANG_OPTIONS,
+  TARGET_LANG_OPTIONS,
 } from './format.ts'
 export {
   createTranslator,
@@ -49,6 +50,7 @@ export {
   VI_DICT,
 } from './i18n.ts'
 export { mountTranslationStyles, STYLE_ELEMENT_ID, TRANSLATION_CSS } from './styles.ts'
+export { DocViewerModal } from './components/DocViewerModal.tsx'
 export { TranslationDashboard } from './components/TranslationDashboard.tsx'
 export { TranslationToolCard } from './components/TranslationToolCard.tsx'
 
@@ -112,7 +114,7 @@ function registerIntoSlot(
 
 /**
  * Client UI entrypoint for `@sungroup/gaip-translation`.
- * Mounts scoped styles, registers locales, Sidebar Rule Store Dashboard, and inline chat tool cards.
+ * Mounts scoped styles, registers locales, Sidebar Rule Document Store, and inline chat tool cards.
  */
 export function apply(ctx: ClientContext): void {
   if (typeof ctx?.effect === 'function') {

@@ -1,5 +1,87 @@
-import type { GlossaryEntry, PostCheckResult, TranslationResultPayload } from '../types.ts'
-import type { ToolCardBlock } from './types.ts'
+import type { PostCheckResult, TranslationResultPayload } from '../types.ts'
+import type { SupportedLocale, ToolCardBlock } from './types.ts'
+
+export const SOURCE_LANG_OPTIONS = ['auto', 'vi', 'en', 'zh', 'ko', 'ja', 'ru', 'fr'] as const
+export const TARGET_LANG_OPTIONS = ['en', 'vi', 'zh', 'ko', 'ja', 'ru', 'fr'] as const
+
+const LANG_SHORT_VI: Record<string, string> = {
+  auto: 'Tự động',
+  vi: 'Việt',
+  en: 'Anh',
+  zh: 'Trung',
+  ko: 'Hàn',
+  ja: 'Nhật',
+  ru: 'Nga',
+  fr: 'Pháp',
+}
+
+const LANG_SHORT_EN: Record<string, string> = {
+  auto: 'Auto',
+  vi: 'Vietnamese',
+  en: 'English',
+  zh: 'Chinese',
+  ko: 'Korean',
+  ja: 'Japanese',
+  ru: 'Russian',
+  fr: 'French',
+}
+
+const LANG_FULL_VI: Record<string, string> = {
+  auto: 'Tự động',
+  vi: 'Tiếng Việt',
+  en: 'Tiếng Anh',
+  zh: 'Tiếng Trung',
+  ko: 'Tiếng Hàn',
+  ja: 'Tiếng Nhật',
+  ru: 'Tiếng Nga',
+  fr: 'Tiếng Pháp',
+}
+
+const LANG_FULL_EN: Record<string, string> = {
+  auto: 'Auto-detect',
+  vi: 'Vietnamese',
+  en: 'English',
+  zh: 'Chinese',
+  ko: 'Korean',
+  ja: 'Japanese',
+  ru: 'Russian',
+  fr: 'French',
+}
+
+/** Return the full localized name of a language code (for dropdown selects). */
+export function getLangFullName(code: string, locale: SupportedLocale = 'vi'): string {
+  const key = code.trim().toLowerCase()
+  const table = locale === 'en' ? LANG_FULL_EN : LANG_FULL_VI
+  return table[key] ?? code.toUpperCase()
+}
+
+/** Return the compact localized name of a language code (for pair badges). */
+export function getLangShortName(code: string, locale: SupportedLocale = 'vi'): string {
+  const key = code.trim().toLowerCase()
+  const table = locale === 'en' ? LANG_SHORT_EN : LANG_SHORT_VI
+  return table[key] ?? code.toUpperCase()
+}
+
+/** Format a source → target language pair such as `Việt → Anh` or `Tự động → Nhật`. */
+export function formatLangPair(
+  sourceLang: string,
+  targetLang: string,
+  locale: SupportedLocale = 'vi',
+): string {
+  return `${getLangShortName(sourceLang || 'auto', locale)} → ${getLangShortName(targetLang, locale)}`
+}
+
+/** Format byte size into a compact human-readable string (`B`, `KB`, `MB`). */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const kb = bytes / 1024
+  if (kb < 1024) {
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`
+  }
+  const mb = kb / 1024
+  return `${mb.toFixed(1)} MB`
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
@@ -31,17 +113,85 @@ function parseDateValue(input: unknown): Date | null {
 }
 
 /** Format a date value as `dd/MM/yyyy` for Vietnamese UI consistency. */
-export function formatVnDate(input: unknown): string {
+export function formatDateVi(input: unknown): string {
   const date = parseDateValue(input)
   if (!date) return '—'
   return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()}`
 }
 
-/** Format a date/timestamp value as `dd/MM/yyyy HH:mm` for Audit Log and update trails. */
-export function formatVnDateTime(input: unknown): string {
+/** Format a date/timestamp value as `dd/MM/yyyy HH:mm`. */
+export function formatDateTimeVi(input: unknown): string {
   const date = parseDateValue(input)
   if (!date) return '—'
   return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
+const LANG_TOKEN_MAP: Record<string, string> = {
+  viet: 'vi',
+  vietnam: 'vi',
+  vietnamese: 'vi',
+  vi: 'vi',
+  vn: 'vi',
+  anh: 'en',
+  english: 'en',
+  en: 'en',
+  eng: 'en',
+  trung: 'zh',
+  hoa: 'zh',
+  chinese: 'zh',
+  zh: 'zh',
+  cn: 'zh',
+  han: 'ko',
+  korean: 'ko',
+  ko: 'ko',
+  kr: 'ko',
+  nhat: 'ja',
+  japanese: 'ja',
+  ja: 'ja',
+  jp: 'ja',
+  nga: 'ru',
+  russian: 'ru',
+  ru: 'ru',
+  phap: 'fr',
+  french: 'fr',
+  fr: 'fr',
+}
+
+const LANG_TOKEN_PATTERN = Object.keys(LANG_TOKEN_MAP)
+  .sort((a, b) => b.length - a.length)
+  .join('|')
+
+const LANG_PAIR_REGEX = new RegExp(
+  `(?<![a-z0-9])(${LANG_TOKEN_PATTERN})(?:\\s*(?:[-–—_/>→]|to|sang)\\s*|\\s+)(${LANG_TOKEN_PATTERN})(?![a-z0-9])`,
+  'i',
+)
+
+function stripDiacritics(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+}
+
+/**
+ * Guess a source/target language pair from an uploaded file name
+ * (e.g. `Guide dịch Việt – Anh.docx` -> `{ sourceLang: 'vi', targetLang: 'en' }`).
+ */
+export function guessLangPairFromFileName(
+  name: string,
+): { sourceLang: string; targetLang: string } | null {
+  if (!name || typeof name !== 'string') return null
+  const withoutExt = name.replace(/\.[^.]+$/, '')
+  const normalized = stripDiacritics(withoutExt).toLowerCase()
+  const match = LANG_PAIR_REGEX.exec(normalized)
+  if (!match) return null
+
+  const sourceLang = LANG_TOKEN_MAP[match[1].toLowerCase()]
+  const targetLang = LANG_TOKEN_MAP[match[2].toLowerCase()]
+  if (!sourceLang || !targetLang || sourceLang === targetLang) {
+    return null
+  }
+  return { sourceLang, targetLang }
 }
 
 function isPostCheckResult(value: unknown): value is PostCheckResult {
@@ -77,7 +227,11 @@ function tryParseJsonPayload(raw: string): TranslationResultPayload | null {
   const candidates: string[] = [trimmed]
   const firstBrace = trimmed.indexOf('{')
   const lastBrace = trimmed.lastIndexOf('}')
-  if (firstBrace >= 0 && lastBrace > firstBrace && (firstBrace > 0 || lastBrace < trimmed.length - 1)) {
+  if (
+    firstBrace >= 0 &&
+    lastBrace > firstBrace &&
+    (firstBrace > 0 || lastBrace < trimmed.length - 1)
+  ) {
     candidates.push(trimmed.slice(firstBrace, lastBrace + 1))
   }
 
@@ -111,7 +265,11 @@ export function extractBlockFallbackText(block: ToolCardBlock | null | undefined
     text = content
       .map((part) => {
         if (typeof part === 'string') return part
-        if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+        if (
+          part &&
+          typeof part === 'object' &&
+          typeof (part as { text?: unknown }).text === 'string'
+        ) {
           return (part as { text: string }).text
         }
         return ''
@@ -119,7 +277,11 @@ export function extractBlockFallbackText(block: ToolCardBlock | null | undefined
       .filter(Boolean)
       .join('\n')
       .trim()
-  } else if (content && typeof content === 'object' && typeof (content as { message?: unknown }).message === 'string') {
+  } else if (
+    content &&
+    typeof content === 'object' &&
+    typeof (content as { message?: unknown }).message === 'string'
+  ) {
     text = (content as { message: string }).message.trim()
   }
   return text
@@ -162,7 +324,11 @@ export function extractTranslationPayload(
       if (typeof part === 'string') {
         const parsed = tryParseJsonPayload(part)
         if (parsed) return parsed
-      } else if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
+      } else if (
+        part &&
+        typeof part === 'object' &&
+        typeof (part as { text?: unknown }).text === 'string'
+      ) {
         const parsed = tryParseJsonPayload((part as { text: string }).text)
         if (parsed) return parsed
       }
@@ -181,46 +347,4 @@ export function extractTranslationPayload(
   }
 
   return null
-}
-
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`
-  }
-  return value
-}
-
-/** Serialize glossary entries to RFC-4180 CSV with UTF-8 BOM for Excel compatibility. */
-export function serializeGlossaryCsv(entries: readonly GlossaryEntry[]): string {
-  const header = 'source,target,keepOriginal,caseSensitive,note'
-  const rows = entries.map((entry) =>
-    [
-      escapeCsvCell(entry.source),
-      escapeCsvCell(entry.target),
-      entry.keepOriginal ? 'true' : 'false',
-      entry.caseSensitive ? 'true' : 'false',
-      escapeCsvCell(entry.note ?? ''),
-    ].join(','),
-  )
-  return `\uFEFF${[header, ...rows].join('\n')}\n`
-}
-
-/** Serialize glossary entries to formatted JSON for export. */
-export function serializeGlossaryJson(entries: readonly GlossaryEntry[]): string {
-  const clean = entries.map(({ source, target, keepOriginal, caseSensitive, note }) => ({
-    source,
-    target,
-    keepOriginal,
-    caseSensitive,
-    ...(note ? { note } : {}),
-  }))
-  return `${JSON.stringify(clean, null, 2)}\n`
-}
-
-/** Generate a stable client-side identifier for new rule/glossary/context entries. */
-export function generateClientId(prefix: string): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`
-  }
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }

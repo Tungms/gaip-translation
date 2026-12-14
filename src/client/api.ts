@@ -1,15 +1,10 @@
+import type { RuleDocUploadRequest } from '../types.ts'
 import type {
-  ContextProfile,
-  GlossaryImportMode,
-  LanguageRuleSet,
-  TranslationResultPayload,
-} from '../types.ts'
-import type {
-  AuditListResponse,
   ExportDocxResponse,
-  GlossaryImportApiResponse,
-  RulesListResponse,
-  RulesMutateResponse,
+  RuleDocDetailResponse,
+  RuleDocMutateResponse,
+  RuleDocsListResponse,
+  RuleDocUploadResponse,
 } from './types.ts'
 
 /** Relative API base (no leading slash) so Web base-path and Desktop gateways both resolve cleanly. */
@@ -18,12 +13,14 @@ export const API_BASE = 'api/gaip-translation'
 export class ClientApiError extends Error {
   readonly status?: number
   readonly code: string
+  readonly recoveryHint?: string
 
-  constructor(message: string, code = 'API_ERROR', status?: number) {
+  constructor(message: string, code = 'API_ERROR', status?: number, recoveryHint?: string) {
     super(message)
     this.name = 'ClientApiError'
     this.code = code
     this.status = status
+    this.recoveryHint = recoveryHint
   }
 }
 
@@ -65,7 +62,11 @@ async function requestJson<T>(
     if (!res.ok) {
       throw new ClientApiError(`Máy chủ phản hồi lỗi HTTP ${res.status}.`, 'HTTP_ERROR', res.status)
     }
-    throw new ClientApiError('Phản hồi từ máy chủ không đúng định dạng JSON.', 'INVALID_JSON', res.status)
+    throw new ClientApiError(
+      'Phản hồi từ máy chủ không đúng định dạng JSON.',
+      'INVALID_JSON',
+      res.status,
+    )
   }
 
   if (
@@ -75,13 +76,17 @@ async function requestJson<T>(
     'ok' in parsed &&
     (parsed as { ok: unknown }).ok === false
   ) {
-    const record = parsed as { error?: unknown; errorCode?: unknown }
+    const record = parsed as { error?: unknown; errorCode?: unknown; recoveryHint?: unknown }
     const msg =
       typeof record.error === 'string' && record.error.trim()
         ? record.error.trim()
         : `Máy chủ phản hồi lỗi HTTP ${res.status}.`
     const code = typeof record.errorCode === 'string' ? record.errorCode : 'API_ERROR'
-    throw new ClientApiError(msg, code, res.status)
+    const hint =
+      typeof record.recoveryHint === 'string' && record.recoveryHint.trim()
+        ? record.recoveryHint.trim()
+        : undefined
+    throw new ClientApiError(msg, code, res.status, hint)
   }
 
   if (!res.ok && !options.allowErrorPayload) {
@@ -91,67 +96,28 @@ async function requestJson<T>(
   return parsed as T
 }
 
-export async function fetchRules(signal?: AbortSignal): Promise<RulesListResponse> {
-  return requestJson<RulesListResponse>('rules', { method: 'GET', signal })
+/** Fetch all rule document summaries from the store. */
+export async function fetchRuleDocs(signal?: AbortSignal): Promise<RuleDocsListResponse> {
+  return requestJson<RuleDocsListResponse>('rule-docs', { method: 'GET', signal })
 }
 
-export async function saveLanguageRuleSet(
-  ruleSet: LanguageRuleSet,
+/** Fetch a full rule document including extracted sections and indexed terms. */
+export async function fetchRuleDocDetail(
+  id: string,
   signal?: AbortSignal,
-): Promise<RulesMutateResponse> {
-  return requestJson<RulesMutateResponse>('rules', {
-    method: 'POST',
-    body: { kind: 'language', ruleSet },
-    signal,
-  })
+): Promise<RuleDocDetailResponse> {
+  return requestJson<RuleDocDetailResponse>(
+    `rule-docs-detail?id=${encodeURIComponent(id)}`,
+    { method: 'GET', signal },
+  )
 }
 
-export async function saveContextProfile(
-  langCode: string,
-  profile: ContextProfile,
+/** Upload or replace a rule document from a file (.docx, .md, .txt) or public Google Docs URL. */
+export async function uploadRuleDoc(
+  payload: RuleDocUploadRequest,
   signal?: AbortSignal,
-): Promise<RulesMutateResponse> {
-  return requestJson<RulesMutateResponse>('rules', {
-    method: 'POST',
-    body: { kind: 'context', langCode, profile },
-    signal,
-  })
-}
-
-export async function deleteLanguageRuleSet(
-  langCode: string,
-  signal?: AbortSignal,
-): Promise<RulesMutateResponse> {
-  return requestJson<RulesMutateResponse>('rules-delete', {
-    method: 'POST',
-    body: { kind: 'language', langCode },
-    signal,
-  })
-}
-
-export async function deleteContextProfile(
-  langCode: string,
-  contextId: string,
-  signal?: AbortSignal,
-): Promise<RulesMutateResponse> {
-  return requestJson<RulesMutateResponse>('rules-delete', {
-    method: 'POST',
-    body: { kind: 'context', langCode, contextId },
-    signal,
-  })
-}
-
-export async function importGlossary(
-  payload: {
-    langCode: string
-    contextId?: string
-    format: 'csv' | 'json'
-    mode: GlossaryImportMode
-    content: string
-  },
-  signal?: AbortSignal,
-): Promise<GlossaryImportApiResponse> {
-  return requestJson<GlossaryImportApiResponse>('glossary-import', {
+): Promise<RuleDocUploadResponse> {
+  return requestJson<RuleDocUploadResponse>('rule-docs-upload', {
     method: 'POST',
     body: payload,
     signal,
@@ -159,34 +125,33 @@ export async function importGlossary(
   })
 }
 
-export async function fetchAuditLog(
-  limit = 50,
+/** Toggle enabled/disabled status of a rule document. */
+export async function toggleRuleDoc(
+  id: string,
+  enabled: boolean,
   signal?: AbortSignal,
-): Promise<AuditListResponse> {
-  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)))
-  return requestJson<AuditListResponse>(`audit?limit=${safeLimit}`, {
-    method: 'GET',
-    signal,
-  })
-}
-
-export async function runTestTranslate(
-  payload: {
-    text: string
-    targetLang: string
-    contextId?: string
-  },
-  signal?: AbortSignal,
-): Promise<TranslationResultPayload> {
-  return requestJson<TranslationResultPayload>('test-translate', {
+): Promise<RuleDocMutateResponse> {
+  return requestJson<RuleDocMutateResponse>('rule-docs-toggle', {
     method: 'POST',
-    body: payload,
+    body: { id, enabled },
     signal,
-    allowErrorPayload: true,
   })
 }
 
-export async function exportDocx(
+/** Delete a rule document from the store. */
+export async function deleteRuleDoc(
+  id: string,
+  signal?: AbortSignal,
+): Promise<RuleDocMutateResponse> {
+  return requestJson<RuleDocMutateResponse>('rule-docs-delete', {
+    method: 'POST',
+    body: { id },
+    signal,
+  })
+}
+
+/** Export translated markdown/text to a downloadable `.docx` file on demand. */
+export async function exportDocxOnDemand(
   payload: {
     title?: string
     contentMarkdown: string
@@ -221,7 +186,11 @@ export async function triggerDocxDownload(
   }
 
   if (!res.ok) {
-    throw new ClientApiError(`Không thể tải tệp .docx (HTTP ${res.status}).`, 'DOWNLOAD_FAILED', res.status)
+    throw new ClientApiError(
+      `Không thể tải tệp .docx (HTTP ${res.status}).`,
+      'DOWNLOAD_FAILED',
+      res.status,
+    )
   }
 
   const blob = await res.blob()
@@ -232,7 +201,11 @@ export async function triggerDocxDownload(
         : `${fileName.trim()}.docx`
       : `translation-${downloadId.slice(0, 8)}.docx`
 
-  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+  if (
+    typeof document === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function'
+  ) {
     return
   }
 
@@ -252,28 +225,21 @@ export async function triggerDocxDownload(
   }
 }
 
-/** Trigger client-side download for exported CSV or JSON glossary files. */
-export function triggerTextFileDownload(
-  content: string,
-  fileName: string,
-  mimeType: string,
-): void {
-  if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-    return
+/**
+ * Read a browser File into a Base64 string using 8192-byte chunks
+ * so large `.docx` files never trigger a call-stack overflow.
+ */
+export async function fileToBase64(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer()
+  const bytes = new Uint8Array(buffer)
+  if (typeof btoa !== 'function') {
+    return Buffer.from(bytes).toString('base64')
   }
-  const blob = new Blob([content], { type: mimeType })
-  const objectUrl = URL.createObjectURL(blob)
-  try {
-    const anchor = document.createElement('a')
-    anchor.href = objectUrl
-    anchor.download = fileName
-    anchor.style.display = 'none'
-    document.body.appendChild(anchor)
-    anchor.click()
-    document.body.removeChild(anchor)
-  } finally {
-    setTimeout(() => {
-      URL.revokeObjectURL(objectUrl)
-    }, 1000)
+  const chunkSize = 8192
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    const chunk = bytes.subarray(offset, Math.min(offset + chunkSize, bytes.length))
+    binary += String.fromCharCode(...chunk)
   }
+  return btoa(binary)
 }

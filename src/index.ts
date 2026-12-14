@@ -15,7 +15,7 @@ import {
 import { FileTempDocxStore } from './docx/index.ts'
 import { createHostLlmRunner, type HostLlmContextLike } from './engine/index.ts'
 import {
-  HybridRuleStore,
+  HybridRuleDocStore,
   type StorageDomainFacilityLike,
 } from './storage/index.ts'
 import {
@@ -89,8 +89,8 @@ function resolveStorageDomain(ctx: HostContextAccess): StorageDomainFacilityLike
 }
 
 /**
- * Host entrypoint for `@sungroup/gaip-translation`.
- * Initializes the two-tier RuleStore (Firestore REST v1 with local `ctx.storage.domain` fallback),
+ * Host entrypoint for `@sungroup/gaip-translation` v0.2.0.
+ * Initializes the document-first HybridRuleDocStore (Firestore REST v1 with local `ctx.storage.domain` fallback),
  * temporary `.docx` store with TTL cleanup, 7 exact-path HTTP routes, 5 global Host tools,
  * dynamic `dich` skill provider, and lightweight `agent/pre-step` auto-activation hook.
  */
@@ -101,7 +101,7 @@ export async function apply(
   const hostCtx = ctx as unknown as HostContextAccess
   const storageDomain = resolveStorageDomain(hostCtx)
 
-  const ruleStore = new HybridRuleStore({
+  const ruleStore = new HybridRuleDocStore({
     config,
     storageDomain,
   })
@@ -129,7 +129,6 @@ export async function apply(
         ? registerTranslationRoutes(hostCtx as ConnectionContextLike, {
             ruleStore,
             tempStore,
-            llm,
           })
         : null
 

@@ -4,7 +4,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractTranslationPayload } from '../src/client/format.ts'
 import { buildDocxFromMarkdown, FileTempDocxStore } from '../src/docx/index.ts'
-import { HybridRuleStore } from '../src/storage/index.ts'
+import { parseTextRuleDocument } from '../src/rules/index.ts'
+import { HybridRuleDocStore } from '../src/storage/index.ts'
 import {
   createTranslationTools,
   registerTranslationTools,
@@ -29,9 +30,9 @@ async function runTool(tool: ToolDefinition, args: Record<string, unknown>) {
   return { raw: value, content }
 }
 
-describe('5 Global Host Tools (src/tools/index.ts)', () => {
+describe('5 Global Host Tools v0.2.0 (src/tools/index.ts)', () => {
   let tmpDir: string
-  let ruleStore: HybridRuleStore
+  let ruleStore: HybridRuleDocStore
   let tempStore: FileTempDocxStore
   let mockLlm: LlmTextRunner
   let sampleDocxBytes: Uint8Array
@@ -39,12 +40,38 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gaip-tr-tools-'))
-    ruleStore = new HybridRuleStore({
+    ruleStore = new HybridRuleDocStore({
       config: { storageMode: 'local' },
-      localFilePath: path.join(tmpDir, 'state.json'),
-      seedDefaults: true,
+      filePath: path.join(tmpDir, 'rule-docs.json'),
     })
     await ruleStore.init()
+
+    const guideDoc = parseTextRuleDocument(
+      [
+        '# Guide dịch Việt – Anh chuẩn Sun Group',
+        '',
+        'Chế độ áp dụng: MODE: NEWS và MODE: TRAVEL.',
+        'Nếu có số liệu chưa rõ cơ quan chứng nhận, liệt kê trong `NOTES TO VERIFY`.',
+        '',
+        '## Bảng thuật ngữ (Glossary)',
+        '',
+        '| Tiếng Việt | Tiếng Anh | Tránh dùng |',
+        '| --- | --- | --- |',
+        '| Sun Group | Sun Group | Tập đoàn Mặt Trời |',
+        '| Sun World | Sun World | Thế giới Mặt Trời |',
+        '| Thị trấn Hoàng Hôn | Sunset Town | Evening Town |',
+      ].join('\n'),
+      {
+        fileName: 'Guide_SunGroup_VI_EN.md',
+        title: 'Guide dịch Việt – Anh chuẩn Sun Group',
+        sourceLang: 'vi',
+        targetLang: 'en',
+        role: 'rule',
+        actorEmail: 'editor@sungroup.com.vn',
+      },
+    )
+    await ruleStore.upsertDoc(guideDoc)
+
     tempStore = new FileTempDocxStore({
       baseDir: path.join(tmpDir, 'tmp-docx'),
       ttlMs: 60_000,
@@ -52,7 +79,7 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
 
     sampleDocxBytes = await buildDocxFromMarkdown({
       title: 'Thông cáo báo chí Sun Group',
-      contentMarkdown: 'Sun Group ra mắt **Sun World** mới tại Phú Quốc.',
+      contentMarkdown: 'Sun Group ra mắt **Sun World** mới tại Thị trấn Hoàng Hôn.',
       targetLang: 'vi',
     })
     sampleDocxPath = path.join(tmpDir, 'press-release.docx')
@@ -63,14 +90,24 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
         try {
           const parsed = JSON.parse(prompt) as { paragraphs?: string[] }
           if (Array.isArray(parsed.paragraphs)) {
-            return JSON.stringify(
-              parsed.paragraphs.map((p) => `[EN] ${p}`),
-            )
+            return JSON.stringify({
+              translations: parsed.paragraphs.map((p) =>
+                p
+                  .replace('Thị trấn Hoàng Hôn', 'Sunset Town')
+                  .replace('Thông cáo báo chí Sun Group', 'Sun Group Press Release'),
+              ),
+              notesToVerify: ['Verify opening date of the new attraction.'],
+            })
           }
         } catch {
           // Plain text mode
         }
-        return `[EN] ${prompt}`
+        return [
+          `[EN] ${prompt.replace('Thị trấn Hoàng Hôn', 'Sunset Town')}`,
+          '',
+          '---NOTES TO VERIFY---',
+          '- Verify exact visitor count statistic.',
+        ].join('\n')
       }),
     }
   })
@@ -100,34 +137,47 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     expect(disposed).toEqual(Object.values(TOOL_NAMES).reverse())
   })
 
-  it('translation_get_rules returns merged two-tier rules and enabled language catalog', async () => {
+  it('translation_get_rules returns appliedRuleDocs, detectedModes, and assembled systemInstructions', async () => {
     const tools = createTranslationTools({ ruleStore, tempStore, llm: mockLlm })
     const tool = tools.find((t) => t.name === TOOL_NAMES.GET_RULES)!
     const { content } = await runTool(tool, {
       targetLang: 'Tiếng Anh',
-      promptText: 'Dịch thông cáo báo chí này giúp tôi',
+      sourceLang: 'vi',
+      mode: 'TRAVEL',
+      sourceText: 'Sun Group giới thiệu Thị trấn Hoàng Hôn.',
     })
 
     const text = (content as Array<{ text: string }>)[0].text
     const parsed = JSON.parse(text) as {
       ok: boolean
-      rules: { langCode: string; hasRuleSet: boolean; contextId?: string }
-      availableLanguages: Array<{ langCode: string }>
+      targetLang: string
+      mode?: string
+      hasRuleDocs: boolean
+      appliedRuleDocs: Array<{ title: string; fileName: string }>
+      detectedModes: string[]
+      systemInstructions: string
+      expectsNotesToVerify: boolean
     }
     expect(parsed.ok).toBe(true)
-    expect(parsed.rules.langCode).toBe('en')
-    expect(parsed.rules.hasRuleSet).toBe(true)
-    expect(parsed.rules.contextId).toBe('pr')
-    expect(parsed.availableLanguages.map((l) => l.langCode)).toContain('en')
+    expect(parsed.targetLang).toBe('en')
+    expect(parsed.mode).toBe('TRAVEL')
+    expect(parsed.hasRuleDocs).toBe(true)
+    expect(parsed.appliedRuleDocs).toHaveLength(1)
+    expect(parsed.appliedRuleDocs[0].fileName).toBe('Guide_SunGroup_VI_EN.md')
+    expect(parsed.detectedModes).toEqual(expect.arrayContaining(['NEWS', 'TRAVEL']))
+    expect(parsed.expectsNotesToVerify).toBe(true)
+    expect(parsed.systemInstructions).toContain('Sunset Town')
   })
 
-  it('translation_translate_text translates text, optionally exports .docx, and parses in TranslationToolCard', async () => {
+  it('translation_translate_text returns appliedRuleDocs, notesToVerify, mode, and optional .docx', async () => {
     const tools = createTranslationTools({ ruleStore, tempStore, llm: mockLlm })
     const tool = tools.find((t) => t.name === TOOL_NAMES.TRANSLATE_TEXT)!
 
     const { content } = await runTool(tool, {
-      text: 'Sun Group giới thiệu dự án mới.',
+      text: 'Sun Group giới thiệu Thị trấn Hoàng Hôn.',
+      sourceLang: 'vi',
       targetLang: 'en',
+      mode: 'TRAVEL',
       exportDocx: true,
       title: 'Sun Group Announcement',
     })
@@ -139,6 +189,12 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     expect(payload).not.toBeNull()
     expect(payload.ok).toBe(true)
     expect(payload.sourceType).toBe('text')
+    expect(payload.mode).toBe('TRAVEL')
+    expect(payload.hasRuleSet).toBe(true)
+    expect(payload.appliedRuleDocs).toHaveLength(1)
+    expect(payload.appliedRuleDocs[0].title).toBe('Guide dịch Việt – Anh chuẩn Sun Group')
+    expect(payload.notesToVerify).toEqual(['Verify exact visitor count statistic.'])
+    expect(payload.translatedText).not.toContain('NOTES TO VERIFY')
     expect(payload.downloadId).toBeTruthy()
     expect(payload.downloadFileName).toBe('Sun_Group_Announcement_en.docx')
     expect(payload.postCheck.passed).toBe(true)
@@ -168,7 +224,7 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
         })
       }
       return new Response(
-        '<html><head><title>Sun Group News</title></head><body><article><h1>Sun Group ra mắt cáp treo</h1><p>Nội dung chi tiết về công trình biểu tượng của Sun Group tại Phú Quốc với đầy đủ thông tin và hình ảnh nổi bật trong năm nay.</p><p>Dự án thu hút hàng triệu du khách quốc tế đến tham quan và trải nghiệm dịch vụ đẳng cấp thế giới.</p></article></body></html>',
+        '<html><head><title>Sun Group News</title></head><body><article><h1>Sun Group ra mắt cáp treo</h1><p>Nội dung chi tiết về công trình biểu tượng của Sun Group tại Thị trấn Hoàng Hôn với đầy đủ thông tin và hình ảnh nổi bật trong năm nay.</p><p>Dự án thu hút hàng triệu du khách quốc tế đến tham quan và trải nghiệm dịch vụ đẳng cấp thế giới.</p></article></body></html>',
         {
           status: 200,
           headers: { 'content-type': 'text/html; charset=utf-8' },
@@ -189,6 +245,7 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     const webRes = await runTool(urlTool, {
       url: 'https://example.com/news/sun-group',
       targetLang: 'en',
+      mode: 'NEWS',
       exportDocx: true,
     })
     const webPayload = extractTranslationPayload({ content: webRes.content }) as Extract<
@@ -198,6 +255,7 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     expect(webPayload.ok).toBe(true)
     expect(webPayload.sourceType).toBe('url')
     expect(webPayload.title).toBe('Sun Group News')
+    expect(webPayload.appliedRuleDocs).toHaveLength(1)
     expect(webPayload.downloadId).toBeTruthy()
 
     // 2. Public Google Docs URL auto-routed to OOXML flow
@@ -214,6 +272,7 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     expect(gdocsPayload.downloadId).toBeTruthy()
     expect(gdocsPayload.downloadFileName).toBe('GDoc_Press_en.docx')
     expect(gdocsPayload.paragraphCount).toBeGreaterThan(0)
+    expect(gdocsPayload.notesToVerify).toEqual(['Verify opening date of the new attraction.'])
 
     // 3. Private Google Docs -> clean structured error with recoveryHint
     const privRes = await runTool(urlTool, {
@@ -249,6 +308,7 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     const okRes = await runTool(docxTool, {
       filePath: sampleDocxPath,
       targetLang: 'en',
+      mode: 'TRAVEL',
     })
     const okPayload = extractTranslationPayload({ content: okRes.content }) as Extract<
       TranslationResultPayload,
@@ -256,6 +316,9 @@ describe('5 Global Host Tools (src/tools/index.ts)', () => {
     >
     expect(okPayload.ok).toBe(true)
     expect(okPayload.sourceType).toBe('docx')
+    expect(okPayload.mode).toBe('TRAVEL')
+    expect(okPayload.appliedRuleDocs).toHaveLength(1)
+    expect(okPayload.notesToVerify).toEqual(['Verify opening date of the new attraction.'])
     expect(okPayload.downloadId).toBeTruthy()
     expect(okPayload.downloadFileName).toBe('press-release_en.docx')
     expect(okPayload.paragraphCount).toBeGreaterThan(0)

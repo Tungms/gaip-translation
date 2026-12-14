@@ -4,6 +4,7 @@ import path from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  API_ROUTES,
   apply as applyHostPlugin,
   createTranslationRoutes,
   createTranslationTools,
@@ -14,8 +15,9 @@ import {
 } from '../src/index.ts'
 import { extractTranslationPayload } from '../src/client/format.ts'
 import { FileTempDocxStore } from '../src/docx/index.ts'
+import { parseTextRuleDocument } from '../src/rules/index.ts'
 import {
-  HybridRuleStore,
+  HybridRuleDocStore,
   type StorageDomainFacilityLike,
   type StorageKvTableLike,
 } from '../src/storage/index.ts'
@@ -84,9 +86,35 @@ async function execTool(tool: ToolDefinition, args: Record<string, unknown>) {
   return extractTranslationPayload({ content })
 }
 
-describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Audit)', () => {
+function foldForMatch(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .toLowerCase()
+}
+
+async function findDownloadDocx(
+  downloadsDir: string,
+  predicate: (foldedName: string) => boolean,
+): Promise<string | null> {
+  try {
+    const entries = await fs.readdir(downloadsDir)
+    for (const entry of entries) {
+      if (!entry.toLowerCase().endsWith('.docx')) continue
+      if (predicate(foldForMatch(entry))) {
+        return path.join(downloadsDir, entry)
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+describe('End-to-End Integration v0.2.0 (4 Input Flows, Real 2-File .docx, Hot-Reload & Brand Audit)', () => {
   let tmpDir: string
-  let ruleStore: HybridRuleStore
+  let ruleStore: HybridRuleDocStore
   let tempStore: FileTempDocxStore
   let mockLlm: LlmTextRunner
   let routes: Map<string, ConnectionFetchRoute>
@@ -96,12 +124,37 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gaip-tr-e2e-'))
-    ruleStore = new HybridRuleStore({
+    ruleStore = new HybridRuleDocStore({
       config: { storageMode: 'local' },
-      localFilePath: path.join(tmpDir, 'rules.json'),
-      seedDefaults: true,
+      filePath: path.join(tmpDir, 'rule-docs.json'),
     })
     await ruleStore.init()
+
+    const defaultGuide = parseTextRuleDocument(
+      [
+        '# Guide dịch Việt – Anh Sun Group',
+        '',
+        'Chế độ: **NEWS**, **TRAVEL**. Trả về `NOTES TO VERIFY` nếu cần kiểm chứng.',
+        '',
+        '## Bảng thuật ngữ (Glossary)',
+        '',
+        '| Tiếng Việt | Tiếng Anh | Tránh dùng |',
+        '| --- | --- | --- |',
+        '| Sun Group | Sun Group | Sun Corporation |',
+        '| Sun World | Sun World | Sun Planet |',
+        '| Cáp treo Hòn Thơm | Hon Thom Cable Car | Hon Thom Ropeway |',
+      ].join('\n'),
+      {
+        fileName: 'Guide_SunGroup_VI_EN.md',
+        title: 'Guide dịch Việt – Anh Sun Group',
+        sourceLang: 'vi',
+        targetLang: 'en',
+        role: 'rule',
+        actorEmail: 'editor@sungroup.com.vn',
+      },
+    )
+    await ruleStore.upsertDoc(defaultGuide)
+
     tempStore = new FileTempDocxStore({
       baseDir: path.join(tmpDir, 'tmp-docx'),
       ttlMs: 60_000,
@@ -116,8 +169,8 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
         try {
           const parsed = JSON.parse(prompt) as { paragraphs?: string[] }
           if (Array.isArray(parsed.paragraphs)) {
-            return JSON.stringify(
-              parsed.paragraphs.map((p) =>
+            return JSON.stringify({
+              translations: parsed.paragraphs.map((p) =>
                 p
                   .replace('Thông cáo chính thức Sun Group', 'Official Release by Sun Group')
                   .replace(' ra mắt ', ' launches ')
@@ -126,7 +179,8 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
                   .replace('Cáp treo Hòn Thơm', 'Hon Thom Cable Car')
                   .replace('Phú Quốc', 'Phu Quoc'),
               ),
-            )
+              notesToVerify: ['Verify exact launch date and award title.'],
+            })
           }
         } catch {
           // plain text mode
@@ -156,7 +210,7 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
       )
     })
 
-    const routeList = createTranslationRoutes({ ruleStore, tempStore, llm: mockLlm })
+    const routeList = createTranslationRoutes({ ruleStore, tempStore })
     routes = new Map(routeList.map((r) => [r.path, r]))
 
     const toolList = createTranslationTools({
@@ -182,10 +236,11 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
 
     expect(res.ok).toBe(true)
     expect(res.translatedText).toContain('Sun Group')
+    expect(res.appliedRuleDocs).toHaveLength(1)
     expect(res.postCheck.passed).toBe(true)
 
-    const expRes = await routes.get('/api/gaip-translation/export-docx')!.fetch(
-      new Request('http://localhost/api/gaip-translation/export-docx', {
+    const expRes = await routes.get(API_ROUTES.EXPORT_DOCX)!.fetch(
+      new Request(`http://localhost${API_ROUTES.EXPORT_DOCX}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
@@ -202,8 +257,8 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
       fileName: string
     }
 
-    const dlRes = await routes.get('/api/gaip-translation/download')!.fetch(
-      new Request(`http://localhost/api/gaip-translation/download?id=${expJson.downloadId}`),
+    const dlRes = await routes.get(API_ROUTES.DOWNLOAD)!.fetch(
+      new Request(`http://localhost${API_ROUTES.DOWNLOAD}?id=${expJson.downloadId}`),
     )
     expect(dlRes.status).toBe(200)
     const bytes = new Uint8Array(await dlRes.arrayBuffer())
@@ -224,8 +279,8 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
     expect(res.downloadId).toBeTruthy()
     expect(res.translatedText).toContain('Sun Group launches a new landmark')
 
-    const dlRes = await routes.get('/api/gaip-translation/download')!.fetch(
-      new Request(`http://localhost/api/gaip-translation/download?id=${res.downloadId}`),
+    const dlRes = await routes.get(API_ROUTES.DOWNLOAD)!.fetch(
+      new Request(`http://localhost${API_ROUTES.DOWNLOAD}?id=${res.downloadId}`),
     )
     expect(dlRes.status).toBe(200)
     const unpacked = unzipSync(new Uint8Array(await dlRes.arrayBuffer()))
@@ -243,8 +298,8 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
     expect(res.downloadId).toBeTruthy()
     expect(res.downloadFileName).toBe('GoogleDoc_SunGroup_en.docx')
 
-    const dlRes = await routes.get('/api/gaip-translation/download')!.fetch(
-      new Request(`http://localhost/api/gaip-translation/download?id=${res.downloadId}`),
+    const dlRes = await routes.get(API_ROUTES.DOWNLOAD)!.fetch(
+      new Request(`http://localhost${API_ROUTES.DOWNLOAD}?id=${res.downloadId}`),
     )
     expect(dlRes.status).toBe(200)
     const unpacked = unzipSync(new Uint8Array(await dlRes.arrayBuffer()))
@@ -263,22 +318,152 @@ describe('End-to-End Integration (4 Input Flows, Hot-Reload Lifecycle & Brand Au
     expect(res.paragraphCount).toBeGreaterThanOrEqual(5)
     expect(res.postCheck.passed).toBe(true)
     expect(res.postCheck.appliedGlossaryCount).toBeGreaterThanOrEqual(1)
+    expect(res.notesToVerify).toEqual(['Verify exact launch date and award title.'])
 
-    const dlRes = await routes.get('/api/gaip-translation/download')!.fetch(
-      new Request(`http://localhost/api/gaip-translation/download?id=${res.downloadId}`),
+    const dlRes = await routes.get(API_ROUTES.DOWNLOAD)!.fetch(
+      new Request(`http://localhost${API_ROUTES.DOWNLOAD}?id=${res.downloadId}`),
     )
     expect(dlRes.status).toBe(200)
     const unpacked = unzipSync(new Uint8Array(await dlRes.arrayBuffer()))
     const docXml = strFromU8(unpacked['word/document.xml'])
     const hdrXml = strFromU8(unpacked['word/header1.xml'])
 
-    // Verify table, header, inline styles, and translated cells preserved
     expect(docXml).toContain('<w:tbl>')
     expect(docXml).toMatch(/<w:b(?:\/>|><\/w:b>)/)
     expect(docXml).toMatch(/<w:i(?:\/>|><\/w:i>)/)
     expect(docXml).toContain('Sun Group')
     expect(docXml).toContain('Hon Thom Cable Car')
     expect(hdrXml).toContain('Official Release by Sun Group')
+  })
+
+  it('Real 2-File .docx E2E: upload VietnamPlus Guide (35 tables) -> translate Sun World article (5 images preserved + NOTES TO VERIFY)', async () => {
+    const downloadsDir = '/Users/tungms/Downloads'
+    const guidePath = await findDownloadDocx(
+      downloadsDir,
+      (name) => name.includes('guide') && name.includes('vietnamplus'),
+    )
+    const articlePath = await findDownloadDocx(
+      downloadsDir,
+      (name) => name.includes('thuong hieu cong vien chu de') && name.includes('truyen hinh my'),
+    )
+
+    if (!guidePath || !articlePath) {
+      // Skip cleanly in CI environments without local real files
+      return
+    }
+
+    // Use a fresh empty store so ONLY the real VietnamPlus Guide is active
+    const realStore = new HybridRuleDocStore({
+      config: { storageMode: 'local' },
+      filePath: path.join(tmpDir, 'real-rule-docs.json'),
+    })
+    await realStore.init()
+
+    try {
+      const realRoutes = new Map(
+        createTranslationRoutes({ ruleStore: realStore, tempStore }).map((r) => [r.path, r]),
+      )
+
+      const realMockLlm: LlmTextRunner = {
+        generateText: vi.fn(async ({ prompt }) => {
+          const parsed = JSON.parse(prompt) as { paragraphs: string[] }
+          return JSON.stringify({
+            translations: parsed.paragraphs.map((p) =>
+              p
+                .replace(/Thị trấn Hoàng Hôn/gi, 'Sunset Town')
+                .replace(/Cầu Hôn/gi, 'Kiss Bridge')
+                .replace(/Phú Quốc/gi, 'Phu Quoc')
+                .replace(/Đà Nẵng/gi, 'Da Nang'),
+            ),
+            notesToVerify: [
+              'Verify US television broadcast date and exact show title.',
+              'Verify Sun World Ba Na Hills / Phu Quoc award year.',
+            ],
+          })
+        }),
+      }
+
+      const realTools = new Map(
+        createTranslationTools({
+          ruleStore: realStore,
+          tempStore,
+          llm: realMockLlm,
+        }).map((t) => [t.name, t]),
+      )
+
+      // 1. Upload real VietnamPlus Guide .docx via POST /api/gaip-translation/rule-docs-upload
+      const guideBytes = await fs.readFile(guidePath)
+      const guideFileName = path.basename(guidePath)
+      const uploadRes = await realRoutes.get(API_ROUTES.RULE_DOCS_UPLOAD)!.fetch(
+        new Request(`http://localhost${API_ROUTES.RULE_DOCS_UPLOAD}`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-goog-authenticated-user-email': 'accounts.google.com:tungms@sunsignature.vn',
+          },
+          body: JSON.stringify({
+            fileName: guideFileName,
+            role: 'rule',
+            contentBase64: guideBytes.toString('base64'),
+          }),
+        }),
+      )
+
+      expect(uploadRes.status).toBe(200)
+      const uploadJson = (await uploadRes.json()) as {
+        ok: boolean
+        doc: {
+          id: string
+          fileName: string
+          sourceLang: string
+          targetLang: string
+          sectionsCount: number
+          tablesCount: number
+          detectedModes: string[]
+        }
+      }
+      expect(uploadJson.ok).toBe(true)
+      expect(uploadJson.doc.sectionsCount).toBeGreaterThanOrEqual(10)
+      expect(uploadJson.doc.tablesCount).toBe(35)
+      expect(uploadJson.doc.sourceLang).toBe('vi')
+      expect(uploadJson.doc.targetLang).toBe('en')
+      expect(uploadJson.doc.detectedModes).toEqual(expect.arrayContaining(['NEWS', 'TRAVEL']))
+
+      // 2. Translate real Sun World article .docx with mode: 'TRAVEL'
+      const translateRes = (await execTool(realTools.get(TOOL_NAMES.TRANSLATE_DOCX)!, {
+        filePath: articlePath,
+        targetLang: 'en',
+        mode: 'TRAVEL',
+      })) as Extract<TranslationResultPayload, { ok: true }>
+
+      expect(translateRes.ok).toBe(true)
+      expect(translateRes.mode).toBe('TRAVEL')
+      expect(translateRes.hasRuleSet).toBe(true)
+      expect(translateRes.appliedRuleDocs.some((d) => d.fileName === guideFileName)).toBe(true)
+      expect(translateRes.notesToVerify).toEqual(
+        expect.arrayContaining([
+          'Verify US television broadcast date and exact show title.',
+          'Verify Sun World Ba Na Hills / Phu Quoc award year.',
+        ]),
+      )
+      expect(translateRes.downloadId).toBeTruthy()
+
+      // 3. Download translated .docx via GET /api/gaip-translation/download and verify all 5 <w:drawing> images preserved
+      const dlRes = await realRoutes.get(API_ROUTES.DOWNLOAD)!.fetch(
+        new Request(`http://localhost${API_ROUTES.DOWNLOAD}?id=${translateRes.downloadId}`),
+      )
+      expect(dlRes.status).toBe(200)
+      const outBytes = new Uint8Array(await dlRes.arrayBuffer())
+      const unpacked = unzipSync(outBytes)
+      expect(unpacked['word/document.xml']).toBeDefined()
+      const outDocXml = strFromU8(unpacked['word/document.xml'])
+
+      const drawingMatches = outDocXml.match(/<w:drawing\b/g) ?? []
+      expect(drawingMatches.length).toBe(5)
+      expect(outDocXml).not.toContain('NOTES TO VERIFY')
+    } finally {
+      await realStore.close()
+    }
   })
 
   it('Cordis lifecycle: mount + 3 consecutive hot-reloads without DomainError [already-open]', async () => {

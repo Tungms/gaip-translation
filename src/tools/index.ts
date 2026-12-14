@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { strFromU8, unzipSync } from 'fflate'
 import {
   buildDocxFromMarkdown,
   DocxError,
@@ -16,12 +17,13 @@ import {
   isGoogleDocsUrl,
   type DnsLookupFn,
 } from '../ingest/index.ts'
-import { resolveEffectiveRules } from '../rules/index.ts'
+import { assembleRuleContext } from '../rules/index.ts'
 import {
   TOOL_NAMES,
+  toRuleDocSummary,
   type LlmTextRunner,
   type PostCheckResult,
-  type RuleStore,
+  type RuleDocStore,
   type TempDocxStore,
   type TranslationResultPayload,
 } from '../types.ts'
@@ -33,7 +35,7 @@ export interface ToolsContextLike {
 }
 
 export interface TranslationToolsDeps {
-  ruleStore: RuleStore
+  ruleStore: RuleDocStore
   tempStore: TempDocxStore
   llm: LlmTextRunner
   fetchImpl?: typeof fetch
@@ -102,8 +104,38 @@ function toErrorPayload(err: unknown): TranslationResultPayload {
   }
 }
 
-function buildNoRuleSetNotice(langCode: string): string {
-  return `Ngôn ngữ "${langCode}" chưa có bộ quy tắc đang bật trong Kho quy tắc; hệ thống áp dụng chế độ dịch chuẩn chung.`
+function buildNoRuleDocsNotice(targetLang: string): string {
+  return `Chưa có tài liệu quy tắc đang bật phù hợp cho ngôn ngữ đích "${targetLang}" trong Kho quy tắc dịch; hệ thống áp dụng chế độ dịch chuẩn chung.`
+}
+
+/**
+ * Best-effort plain text extraction from `word/document.xml` so `assembleRuleContext`
+ * can match Glossary terms before `translateDocxBuffer` runs. Invalid buffers return
+ * `undefined` and let `translateDocxBuffer` raise its typed `DocxError`.
+ */
+function extractPlainTextHintFromDocx(buffer: Uint8Array): string | undefined {
+  try {
+    if (buffer.length < 4 || buffer[0] !== 0x50 || buffer[1] !== 0x4b) {
+      return undefined
+    }
+    const entries = unzipSync(buffer)
+    const docXmlBytes = entries['word/document.xml']
+    if (!docXmlBytes) return undefined
+    const xml = strFromU8(docXmlBytes)
+    const stripped = xml
+      .replace(/<\/w:p>/g, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;|&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim()
+    return stripped || undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function runGoogleDocsDocxFlow(
@@ -111,8 +143,8 @@ async function runGoogleDocsDocxFlow(
   opts: {
     googleDocsUrl: string
     targetLang: string
-    contextId?: string
-    promptText?: string
+    sourceLang?: string
+    mode?: string
     signal?: AbortSignal
   },
 ): Promise<TranslationResultPayload> {
@@ -123,10 +155,13 @@ async function runGoogleDocsDocxFlow(
       lookup: deps.lookup,
     })
 
-    const languages = await deps.ruleStore.listLanguages()
-    const rules = resolveEffectiveRules(languages, opts.targetLang, {
-      contextId: opts.contextId,
-      promptText: opts.promptText,
+    const enabledDocs = await deps.ruleStore.listDocs({ enabledOnly: true })
+    const sourceTextHint = extractPlainTextHintFromDocx(fetched.buffer)
+    const rules = assembleRuleContext(enabledDocs, {
+      targetLang: opts.targetLang,
+      sourceLang: opts.sourceLang,
+      mode: opts.mode,
+      sourceText: sourceTextHint,
     })
 
     const translated = await translateDocxBuffer(
@@ -136,24 +171,28 @@ async function runGoogleDocsDocxFlow(
       { signal: opts.signal },
     )
 
-    const suggestedName = suggestDocxFileName(fetched.fileName, rules.langCode)
+    const suggestedName = suggestDocxFileName(fetched.fileName, rules.targetLang)
     const saved = await deps.tempStore.save(translated.outputBuffer, suggestedName)
 
     return {
       ok: true,
       sourceType: 'gdocs',
-      targetLang: rules.langCode,
-      targetLangName: rules.displayName,
-      ...(rules.contextId ? { contextId: rules.contextId } : {}),
-      ...(rules.contextName ? { contextName: rules.contextName } : {}),
-      hasRuleSet: rules.hasRuleSet,
+      sourceLang: rules.sourceLang,
+      targetLang: rules.targetLang,
+      targetLangName: rules.targetLangName,
+      ...(rules.requestedMode ? { mode: rules.requestedMode } : {}),
+      hasRuleSet: rules.hasRuleDocs,
+      appliedRuleDocs: rules.appliedDocs,
       translatedText: translated.translatedPreview,
+      ...(translated.notesToVerify.length > 0
+        ? { notesToVerify: translated.notesToVerify }
+        : {}),
       sourceName: fetched.fileName,
       downloadId: saved.id,
       downloadFileName: saved.fileName,
       paragraphCount: translated.paragraphCount,
       postCheck: translated.postCheck,
-      ...(!rules.hasRuleSet ? { notice: buildNoRuleSetNotice(rules.langCode) } : {}),
+      ...(!rules.hasRuleDocs ? { notice: buildNoRuleDocsNotice(rules.targetLang) } : {}),
     }
   } catch (err) {
     return toErrorPayload(err)
@@ -161,7 +200,7 @@ async function runGoogleDocsDocxFlow(
 }
 
 /**
- * Builds the 5 global Host tool definitions for `@sungroup/gaip-translation`.
+ * Builds the 5 global Host tool definitions for `@sungroup/gaip-translation` v0.2.0.
  */
 export function createTranslationTools(deps: TranslationToolsDeps): ToolDefinition[] {
   const { ruleStore, tempStore, llm } = deps
@@ -171,20 +210,24 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     environment: 'independent',
     isConcurrencySafe: () => true,
     description:
-      'Tra cứu bộ quy tắc dịch 2 tầng (Ngôn ngữ mặc định + Hồ sơ ngữ cảnh) đang bật trong Kho quy tắc dịch của GenAI Platform, bao gồm hướng dẫn văn phong, quy tắc định dạng, Glossary bắt buộc, danh sách từ cấm và ví dụ chuẩn.',
+      'Tra cứu các tài liệu quy tắc dịch đang bật trong Kho quy tắc dịch của GenAI Platform cho cặp ngôn ngữ chỉ định, kèm các chế độ viết đã nhận diện (vd NEWS, TRAVEL) và hướng dẫn hệ thống đã lắp ghép.',
     parameters: {
       targetLang: {
         type: 'string',
         required: true,
         description: 'Mã hoặc tên ngôn ngữ đích (vd: "en", "vi", "Tiếng Anh", "zh", "ko", "ja").',
       },
-      contextId: {
+      sourceLang: {
         type: 'string',
-        description: 'Mã hoặc tên hồ sơ ngữ cảnh Tầng 2 nếu đã xác định (vd: "pr", "legal", "social").',
+        description: 'Mã hoặc tên ngôn ngữ nguồn (tùy chọn, vd: "vi", "en", "auto").',
       },
-      promptText: {
+      mode: {
         type: 'string',
-        description: 'Câu yêu cầu gốc của người dùng để tự khớp từ khóa kích hoạt hồ sơ ngữ cảnh.',
+        description: 'Chế độ biên tập/dịch muốn áp dụng nếu tài liệu quy tắc hỗ trợ (vd: "NEWS", "TRAVEL", "PR").',
+      },
+      sourceText: {
+        type: 'string',
+        description: 'Đoạn văn bản nguồn (tùy chọn) để khớp ưu tiên các thuật ngữ Glossary liên quan.',
       },
     },
     output: {
@@ -193,27 +236,34 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
       presentationMeta: (_args, value) => value,
     },
     async execute(args) {
-      const languages = await ruleStore.listLanguages()
-      const rules = resolveEffectiveRules(languages, args.targetLang, {
-        contextId: args.contextId,
-        promptText: args.promptText,
+      const enabledDocs = await ruleStore.listDocs({ enabledOnly: true })
+      const rules = assembleRuleContext(enabledDocs, {
+        targetLang: args.targetLang,
+        sourceLang: args.sourceLang,
+        mode: args.mode,
+        sourceText: args.sourceText,
       })
-      const availableLanguages = languages
-        .filter((l) => l.enabled)
-        .map((l) => ({
-          langCode: l.langCode,
-          displayName: l.displayName,
-          contexts: l.contexts.map((c) => ({
-            id: c.id,
-            name: c.name,
-            triggerKeywords: c.triggerKeywords,
-          })),
-        }))
+
+      const detectedModesSet = new Set<string>()
+      for (const doc of rules.appliedDocs) {
+        for (const m of doc.detectedModes) {
+          detectedModesSet.add(m)
+        }
+      }
 
       return toJsonRecord({
         ok: true,
-        rules,
-        availableLanguages,
+        sourceLang: rules.sourceLang,
+        targetLang: rules.targetLang,
+        targetLangName: rules.targetLangName,
+        ...(rules.requestedMode ? { mode: rules.requestedMode } : {}),
+        hasRuleDocs: rules.hasRuleDocs,
+        appliedRuleDocs: rules.appliedDocs,
+        detectedModes: Array.from(detectedModesSet),
+        matchedTermsCount: rules.matchedTerms.length,
+        expectsNotesToVerify: rules.expectsNotesToVerify,
+        systemInstructions: rules.systemInstructions,
+        availableRuleDocs: enabledDocs.map(toRuleDocSummary),
       })
     },
     presentCall(args) {
@@ -231,7 +281,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     environment: 'independent',
     isConcurrencySafe: () => true,
     description:
-      'Dịch văn bản copy-paste hoặc Markdown theo đúng Kho quy tắc 2 tầng (Glossary, văn phong, từ cấm) và chạy hậu kiểm tự động. Hỗ trợ tùy chọn xuất luôn tệp .docx tải xuống.',
+      'Dịch văn bản copy-paste hoặc Markdown theo đúng các tài liệu quy tắc đang bật trong Kho quy tắc dịch (Glossary, giọng văn, chế độ NEWS/TRAVEL, NOTES TO VERIFY) và chạy hậu kiểm tự động. Hỗ trợ tùy chọn xuất luôn tệp .docx tải xuống.',
     parameters: {
       text: {
         type: 'string',
@@ -243,13 +293,13 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
         required: true,
         description: 'Mã hoặc tên ngôn ngữ đích (vd: "en", "vi", "ja").',
       },
-      contextId: {
+      sourceLang: {
         type: 'string',
-        description: 'Hồ sơ ngữ cảnh Tầng 2 (tùy chọn, vd: "pr", "legal").',
+        description: 'Mã hoặc tên ngôn ngữ nguồn (tùy chọn, vd: "vi", "en", "auto").',
       },
-      promptText: {
+      mode: {
         type: 'string',
-        description: 'Lời nhắn yêu cầu gốc của người dùng để tự động nhận diện ngữ cảnh nếu chưa truyền contextId.',
+        description: 'Chế độ dịch/biên tập (tùy chọn, vd: "NEWS", "TRAVEL", "PR").',
       },
       exportDocx: {
         type: 'boolean',
@@ -268,14 +318,15 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     async execute(args, exec) {
       const payload = await (async (): Promise<TranslationResultPayload> => {
         try {
-          const languages = await ruleStore.listLanguages()
-          const rules = resolveEffectiveRules(languages, args.targetLang, {
-            contextId: args.contextId,
-            promptText: args.promptText,
+          const enabledDocs = await ruleStore.listDocs({ enabledOnly: true })
+          const rules = assembleRuleContext(enabledDocs, {
+            targetLang: args.targetLang,
+            sourceLang: args.sourceLang,
+            mode: args.mode,
             sourceText: args.text,
           })
 
-          const { translatedText, postCheck } = await translatePlainText(
+          const { translatedText, notesToVerify, postCheck } = await translatePlainText(
             llm,
             args.text,
             rules,
@@ -289,9 +340,9 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             const docxBuffer = await buildDocxFromMarkdown({
               title: args.title,
               contentMarkdown: translatedText,
-              targetLang: rules.langCode,
+              targetLang: rules.targetLang,
             })
-            const suggested = suggestDocxFileName(args.title, rules.langCode)
+            const suggested = suggestDocxFileName(args.title, rules.targetLang)
             const saved = await tempStore.save(docxBuffer, suggested)
             downloadId = saved.id
             downloadFileName = saved.fileName
@@ -300,18 +351,22 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
           return {
             ok: true,
             sourceType: 'text',
-            targetLang: rules.langCode,
-            targetLangName: rules.displayName,
-            ...(rules.contextId ? { contextId: rules.contextId } : {}),
-            ...(rules.contextName ? { contextName: rules.contextName } : {}),
-            hasRuleSet: rules.hasRuleSet,
+            sourceLang: rules.sourceLang,
+            targetLang: rules.targetLang,
+            targetLangName: rules.targetLangName,
+            ...(rules.requestedMode ? { mode: rules.requestedMode } : {}),
+            hasRuleSet: rules.hasRuleDocs,
+            appliedRuleDocs: rules.appliedDocs,
             translatedText,
             translatedMarkdown: translatedText,
+            ...(notesToVerify.length > 0 ? { notesToVerify } : {}),
             ...(args.title ? { title: args.title } : {}),
             ...(downloadId ? { downloadId } : {}),
             ...(downloadFileName ? { downloadFileName } : {}),
             postCheck,
-            ...(!rules.hasRuleSet ? { notice: buildNoRuleSetNotice(rules.langCode) } : {}),
+            ...(!rules.hasRuleDocs
+              ? { notice: buildNoRuleDocsNotice(rules.targetLang) }
+              : {}),
           }
         } catch (err) {
           return toErrorPayload(err)
@@ -334,7 +389,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     environment: 'independent',
     isConcurrencySafe: () => true,
     description:
-      'Đọc và dịch nội dung từ đường dẫn web công khai (tự động hỗ trợ trang SPA) hoặc đường dẫn Google Docs công khai. Nếu là Google Docs, tự động tải .docx và dịch giữ nguyên định dạng OOXML.',
+      'Đọc và dịch nội dung từ đường dẫn web công khai (tự động hỗ trợ trang SPA) hoặc đường dẫn Google Docs công khai theo tài liệu quy tắc đang bật. Nếu là Google Docs, tự động tải .docx và dịch giữ nguyên định dạng OOXML.',
     parameters: {
       url: {
         type: 'string',
@@ -346,13 +401,13 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
         required: true,
         description: 'Mã hoặc tên ngôn ngữ đích (vd: "en", "vi").',
       },
-      contextId: {
+      sourceLang: {
         type: 'string',
-        description: 'Hồ sơ ngữ cảnh Tầng 2 (tùy chọn).',
+        description: 'Mã hoặc tên ngôn ngữ nguồn (tùy chọn, vd: "vi", "en", "auto").',
       },
-      promptText: {
+      mode: {
         type: 'string',
-        description: 'Câu yêu cầu gốc của người dùng để tự động khớp hồ sơ ngữ cảnh.',
+        description: 'Chế độ dịch/biên tập (tùy chọn, vd: "NEWS", "TRAVEL").',
       },
       exportDocx: {
         type: 'boolean',
@@ -370,8 +425,8 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
           await runGoogleDocsDocxFlow(deps, {
             googleDocsUrl: args.url,
             targetLang: args.targetLang,
-            contextId: args.contextId,
-            promptText: args.promptText,
+            sourceLang: args.sourceLang,
+            mode: args.mode,
             signal: exec.signal,
           }),
         )
@@ -386,14 +441,15 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             chromiumPath: deps.chromiumPath,
           })
 
-          const languages = await ruleStore.listLanguages()
-          const rules = resolveEffectiveRules(languages, args.targetLang, {
-            contextId: args.contextId,
-            promptText: args.promptText,
+          const enabledDocs = await ruleStore.listDocs({ enabledOnly: true })
+          const rules = assembleRuleContext(enabledDocs, {
+            targetLang: args.targetLang,
+            sourceLang: args.sourceLang,
+            mode: args.mode,
             sourceText: ingested.markdown,
           })
 
-          const { translatedText, postCheck } = await translatePlainText(
+          const { translatedText, notesToVerify, postCheck } = await translatePlainText(
             llm,
             ingested.markdown,
             rules,
@@ -407,9 +463,9 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
             const docxBuffer = await buildDocxFromMarkdown({
               title: ingested.title,
               contentMarkdown: translatedText,
-              targetLang: rules.langCode,
+              targetLang: rules.targetLang,
             })
-            const suggested = suggestDocxFileName(ingested.title, rules.langCode)
+            const suggested = suggestDocxFileName(ingested.title, rules.targetLang)
             const saved = await tempStore.save(docxBuffer, suggested)
             downloadId = saved.id
             downloadFileName = saved.fileName
@@ -418,19 +474,23 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
           return {
             ok: true,
             sourceType: 'url',
-            targetLang: rules.langCode,
-            targetLangName: rules.displayName,
-            ...(rules.contextId ? { contextId: rules.contextId } : {}),
-            ...(rules.contextName ? { contextName: rules.contextName } : {}),
-            hasRuleSet: rules.hasRuleSet,
+            sourceLang: rules.sourceLang,
+            targetLang: rules.targetLang,
+            targetLangName: rules.targetLangName,
+            ...(rules.requestedMode ? { mode: rules.requestedMode } : {}),
+            hasRuleSet: rules.hasRuleDocs,
+            appliedRuleDocs: rules.appliedDocs,
             translatedText,
             translatedMarkdown: translatedText,
+            ...(notesToVerify.length > 0 ? { notesToVerify } : {}),
             title: ingested.title,
             sourceName: ingested.url,
             ...(downloadId ? { downloadId } : {}),
             ...(downloadFileName ? { downloadFileName } : {}),
             postCheck,
-            ...(!rules.hasRuleSet ? { notice: buildNoRuleSetNotice(rules.langCode) } : {}),
+            ...(!rules.hasRuleDocs
+              ? { notice: buildNoRuleDocsNotice(rules.targetLang) }
+              : {}),
           }
         } catch (err) {
           return toErrorPayload(err)
@@ -453,7 +513,7 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     environment: 'independent',
     isConcurrencySafe: () => true,
     description:
-      'Dịch trực tiếp tệp Microsoft Word (.docx) đính kèm trên Host hoặc tài liệu Google Docs công khai theo Kho quy tắc 2 tầng, giữ nguyên bảng biểu, header/footer, hình ảnh và định dạng chữ (in đậm/nghiêng/màu), sau đó trả mã tải xuống tệp .docx đã dịch.',
+      'Dịch trực tiếp tệp Microsoft Word (.docx) đính kèm trên Host hoặc tài liệu Google Docs công khai theo tài liệu quy tắc đang bật, giữ nguyên bảng biểu, header/footer, hình ảnh (<w:drawing>) và định dạng chữ, sau đó trả mã tải xuống tệp .docx đã dịch kèm NOTES TO VERIFY (nếu có).',
     parameters: {
       filePath: {
         type: 'string',
@@ -468,13 +528,13 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
         required: true,
         description: 'Mã hoặc tên ngôn ngữ đích (vd: "en", "vi").',
       },
-      contextId: {
+      sourceLang: {
         type: 'string',
-        description: 'Hồ sơ ngữ cảnh Tầng 2 (tùy chọn).',
+        description: 'Mã hoặc tên ngôn ngữ nguồn (tùy chọn, vd: "vi", "en", "auto").',
       },
-      promptText: {
+      mode: {
         type: 'string',
-        description: 'Câu yêu cầu gốc của người dùng để tự động khớp hồ sơ ngữ cảnh.',
+        description: 'Chế độ dịch/biên tập (tùy chọn, vd: "NEWS", "TRAVEL").',
       },
     },
     output: {
@@ -501,8 +561,8 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
           await runGoogleDocsDocxFlow(deps, {
             googleDocsUrl: args.googleDocsUrl!.trim(),
             targetLang: args.targetLang,
-            contextId: args.contextId,
-            promptText: args.promptText,
+            sourceLang: args.sourceLang,
+            mode: args.mode,
             signal: exec.signal,
           }),
         )
@@ -535,10 +595,13 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
           const rawBuf = await fs.readFile(resolvedPath)
           const buffer = new Uint8Array(rawBuf)
 
-          const languages = await ruleStore.listLanguages()
-          const rules = resolveEffectiveRules(languages, args.targetLang, {
-            contextId: args.contextId,
-            promptText: args.promptText,
+          const enabledDocs = await ruleStore.listDocs({ enabledOnly: true })
+          const sourceTextHint = extractPlainTextHintFromDocx(buffer)
+          const rules = assembleRuleContext(enabledDocs, {
+            targetLang: args.targetLang,
+            sourceLang: args.sourceLang,
+            mode: args.mode,
+            sourceText: sourceTextHint,
           })
 
           const translated = await translateDocxBuffer(buffer, rules, llm, {
@@ -546,24 +609,30 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
           })
 
           const baseName = path.basename(resolvedPath)
-          const suggestedName = suggestDocxFileName(baseName, rules.langCode)
+          const suggestedName = suggestDocxFileName(baseName, rules.targetLang)
           const saved = await tempStore.save(translated.outputBuffer, suggestedName)
 
           return {
             ok: true,
             sourceType: 'docx',
-            targetLang: rules.langCode,
-            targetLangName: rules.displayName,
-            ...(rules.contextId ? { contextId: rules.contextId } : {}),
-            ...(rules.contextName ? { contextName: rules.contextName } : {}),
-            hasRuleSet: rules.hasRuleSet,
+            sourceLang: rules.sourceLang,
+            targetLang: rules.targetLang,
+            targetLangName: rules.targetLangName,
+            ...(rules.requestedMode ? { mode: rules.requestedMode } : {}),
+            hasRuleSet: rules.hasRuleDocs,
+            appliedRuleDocs: rules.appliedDocs,
             translatedText: translated.translatedPreview,
+            ...(translated.notesToVerify.length > 0
+              ? { notesToVerify: translated.notesToVerify }
+              : {}),
             sourceName: baseName,
             downloadId: saved.id,
             downloadFileName: saved.fileName,
             paragraphCount: translated.paragraphCount,
             postCheck: translated.postCheck,
-            ...(!rules.hasRuleSet ? { notice: buildNoRuleSetNotice(rules.langCode) } : {}),
+            ...(!rules.hasRuleDocs
+              ? { notice: buildNoRuleDocsNotice(rules.targetLang) }
+              : {}),
           }
         } catch (err) {
           return toErrorPayload(err)
@@ -615,23 +684,27 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     async execute(args) {
       const payload = await (async (): Promise<TranslationResultPayload> => {
         try {
-          const languages = await ruleStore.listLanguages()
-          const rules = resolveEffectiveRules(languages, args.targetLang)
+          const enabledDocs = await ruleStore.listDocs({ enabledOnly: true })
+          const rules = assembleRuleContext(enabledDocs, {
+            targetLang: args.targetLang,
+          })
 
           const buffer = await buildDocxFromMarkdown({
             title: args.title,
             contentMarkdown: args.contentMarkdown,
-            targetLang: rules.langCode,
+            targetLang: rules.targetLang,
           })
-          const suggested = suggestDocxFileName(args.fileName ?? args.title, rules.langCode)
+          const suggested = suggestDocxFileName(args.fileName ?? args.title, rules.targetLang)
           const saved = await tempStore.save(buffer, suggested)
 
           return {
             ok: true,
             sourceType: 'docx',
-            targetLang: rules.langCode,
-            targetLangName: rules.displayName,
-            hasRuleSet: rules.hasRuleSet,
+            sourceLang: rules.sourceLang,
+            targetLang: rules.targetLang,
+            targetLangName: rules.targetLangName,
+            hasRuleSet: rules.hasRuleDocs,
+            appliedRuleDocs: rules.appliedDocs,
             translatedText: args.contentMarkdown,
             translatedMarkdown: args.contentMarkdown,
             ...(args.title ? { title: args.title } : {}),

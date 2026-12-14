@@ -7,8 +7,8 @@ import type {
 } from '@deepseek-ai/dsh-skill'
 import {
   TOOL_NAMES,
-  type LanguageRuleSet,
-  type RuleStore,
+  type RuleDocStore,
+  type RuleDocument,
 } from '../types.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -151,75 +151,73 @@ function hasTranslationToolCallInCurrentTurn(
   return false
 }
 
-function summarizeEnabledLanguages(languages: readonly LanguageRuleSet[]): string {
-  const enabled = languages.filter((l) => l.enabled)
+function formatRuleDocBrief(doc: RuleDocument): string {
+  const pair = `${doc.sourceLang}→${doc.targetLang}`
+  const modesPart =
+    doc.detectedModes.length > 0
+      ? ` [chế độ: ${doc.detectedModes.join(', ')}]`
+      : ''
+  const roleLabel = doc.role === 'reference' ? 'tham chiếu' : 'quy tắc'
+  return `${doc.title} (${pair}, ${roleLabel}${modesPart})`
+}
+
+function summarizeEnabledRuleDocs(docs: readonly RuleDocument[]): string {
+  const enabled = docs.filter((d) => d.enabled)
   if (enabled.length === 0) {
-    return 'chưa có ngôn ngữ nào đang bật'
+    return 'chưa có tài liệu quy tắc nào đang bật'
   }
-  return enabled
-    .map((l) => {
-      const ctxPart =
-        l.contexts.length > 0
-          ? ` [ngữ cảnh: ${l.contexts.map((c) => c.id).join(', ')}]`
-          : ''
-      return `${l.langCode} (${l.displayName})${ctxPart}`
-    })
-    .join('; ')
+  return enabled.map(formatRuleDocBrief).join('; ')
 }
 
-function buildDynamicSkillDescription(languages: readonly LanguageRuleSet[]): string {
-  const summary = summarizeEnabledLanguages(languages)
-  return `Dịch thuật theo Kho quy tắc 2 tầng trên GenAI Platform (ngôn ngữ đang bật: ${summary}). Hỗ trợ văn bản copy-paste, đường dẫn web, Google Docs công khai và tệp .docx đính kèm giữ nguyên định dạng.`
+function buildDynamicSkillDescription(docs: readonly RuleDocument[]): string {
+  const summary = summarizeEnabledRuleDocs(docs)
+  return `Dịch thuật theo Kho tài liệu quy tắc trên GenAI Platform (tài liệu đang bật: ${summary}). Hỗ trợ văn bản copy-paste, đường dẫn web, Google Docs công khai và tệp .docx đính kèm giữ nguyên định dạng & hình ảnh.`
 }
 
-function buildDynamicSkillContent(languages: readonly LanguageRuleSet[]): string {
-  const enabled = languages.filter((l) => l.enabled)
-  const langLines =
+function buildDynamicSkillContent(docs: readonly RuleDocument[]): string {
+  const enabled = docs.filter((d) => d.enabled)
+  const docLines =
     enabled.length > 0
-      ? enabled.map((l) => {
-          const ctxList =
-            l.contexts.length > 0
-              ? l.contexts
-                  .map(
-                    (c) =>
-                      `\`${c.id}\` (${c.name}${c.triggerKeywords.length > 0 ? ` — từ khóa: ${c.triggerKeywords.join(', ')}` : ''})`,
-                  )
-                  .join('; ')
-              : 'không có hồ sơ ngữ cảnh phụ'
-          return `- **${l.langCode}** (${l.displayName}): ${l.glossary.length} thuật ngữ Glossary, ${l.doNotUse.length} từ cấm. Ngữ cảnh Tầng 2: ${ctxList}.`
+      ? enabled.map((doc) => {
+          const modesText =
+            doc.detectedModes.length > 0
+              ? ` | Chế độ nhận diện: ${doc.detectedModes.map((m) => `\`${m}\``).join(', ')}`
+              : ''
+          const roleText = doc.role === 'reference' ? 'Tài liệu tham chiếu' : 'Tài liệu quy tắc'
+          return `- **${doc.title}** (\`${doc.fileName}\`) — ${roleText} \`${doc.sourceLang} → ${doc.targetLang}\` (${doc.sectionsCount} mục, ${doc.tablesCount} bảng, ${doc.indexedTerms.length} thuật ngữ${modesText}).`
         })
-      : ['- Hiện chưa có ngôn ngữ nào đang bật trong Kho quy tắc dịch (vẫn có thể dịch chuẩn chung).']
+      : ['- Hiện chưa có tài liệu quy tắc nào đang bật trong Kho quy tắc dịch (vẫn có thể dịch chuẩn chung).']
 
   return [
     '# Quy trình Dịch thuật theo Quy tắc trên GenAI Platform (`/dich`)',
     '',
-    '## Ngôn ngữ đích & Hồ sơ ngữ cảnh đang bật',
-    ...langLines,
+    '## Tài liệu quy tắc đang bật trong Kho quy tắc dịch',
+    ...docLines,
     '',
     '## Quy trình bắt buộc theo loại đầu vào',
-    `1. **Văn bản copy-paste / Markdown**: Gọi \`${TOOL_NAMES.TRANSLATE_TEXT}\` (truyền \`text\`, \`targetLang\`, \`contextId\` hoặc \`promptText\`). Nếu người dùng muốn tải file Word ngay, đặt \`exportDocx: true\`.`,
+    `1. **Văn bản copy-paste / Markdown**: Gọi \`${TOOL_NAMES.TRANSLATE_TEXT}\` (truyền \`text\`, \`targetLang\`, và tùy chọn \`sourceLang\`, \`mode\` như \`NEWS\`/\`TRAVEL\`). Nếu người dùng muốn tải file Word ngay, đặt \`exportDocx: true\`.`,
     `2. **Đường dẫn web công khai (http/https)**: Gọi \`${TOOL_NAMES.TRANSLATE_URL}\` (tự xử lý bài báo HTML, trang SPA và tự chuyển Google Docs công khai sang dịch \`.docx\` giữ nguyên định dạng).`,
-    `3. **Google Docs công khai (Anyone with the link)**: Gọi \`${TOOL_NAMES.TRANSLATE_DOCX}\` với \`googleDocsUrl\` (hoặc \`${TOOL_NAMES.TRANSLATE_URL}\`) để dịch in-place \`.docx\` giữ nguyên bảng biểu, header/footer và kiểu chữ.`,
+    `3. **Google Docs công khai (Anyone with the link)**: Gọi \`${TOOL_NAMES.TRANSLATE_DOCX}\` với \`googleDocsUrl\` (hoặc \`${TOOL_NAMES.TRANSLATE_URL}\`) để dịch in-place \`.docx\` giữ nguyên bảng biểu, hình ảnh, header/footer và kiểu chữ.`,
     `4. **Tệp \`.docx\` đính kèm trong cuộc chat**: Gọi \`${TOOL_NAMES.TRANSLATE_DOCX}\` với \`filePath\` (đường dẫn tệp trên Host) để dịch trực tiếp OOXML và trả nút tải xuống \`.docx\`.`,
     `5. **Xuất \`.docx\` từ văn bản đã dịch**: Gọi \`${TOOL_NAMES.EXPORT_DOCX}\` khi người dùng yêu cầu đóng gói bản dịch thành tệp Word.`,
-    `6. **Tra cứu quy tắc trước khi dịch thủ công**: Gọi \`${TOOL_NAMES.GET_RULES}\` để đọc hướng dẫn văn phong, Glossary và từ cấm 2 tầng.`,
+    `6. **Tra cứu quy tắc trước khi dịch thủ công**: Gọi \`${TOOL_NAMES.GET_RULES}\` để đọc danh sách tài liệu quy tắc đang bật, chế độ viết và hướng dẫn đã lắp ghép.`,
     '',
     '## Lưu ý trình bày kết quả',
-    '- Luôn báo rõ ngôn ngữ đích, hồ sơ ngữ cảnh đã áp dụng (nếu có) và cảnh báo hậu kiểm (từ cấm / thuật ngữ giữ nguyên) nếu phát hiện.',
+    '- Luôn báo rõ cặp ngôn ngữ, chế độ dịch (nếu có), tên các tài liệu quy tắc đã áp dụng, cảnh báo hậu kiểm và danh sách `NOTES TO VERIFY` (nếu có).',
     '- Với đầu vào `.docx` hoặc Google Docs, thẻ kết quả sẽ hiển thị nút **Tải xuống `.docx`** ngay trong cuộc chat.',
   ].join('\n')
 }
 
-function buildPreStepReminderText(languages: readonly LanguageRuleSet[]): string {
-  const summary = summarizeEnabledLanguages(languages)
+function buildPreStepReminderText(docs: readonly RuleDocument[]): string {
+  const summary = summarizeEnabledRuleDocs(docs)
   return [
     REMINDER_TAG_PREFIX,
-    'Người dùng vừa yêu cầu dịch thuật. Bắt buộc sử dụng bộ công cụ dịch của plugin `@sungroup/gaip-translation` để tuân thủ Kho quy tắc 2 tầng và hậu kiểm:',
+    'Người dùng vừa yêu cầu dịch thuật. Bắt buộc sử dụng bộ công cụ dịch của plugin `@sungroup/gaip-translation` để tuân thủ Kho tài liệu quy tắc, Glossary và hậu kiểm:',
     `- Copy-paste văn bản: \`${TOOL_NAMES.TRANSLATE_TEXT}\``,
     `- Đường dẫn web hoặc Google Docs công khai: \`${TOOL_NAMES.TRANSLATE_URL}\``,
     `- Tệp \`.docx\` đính kèm hoặc Google Docs: \`${TOOL_NAMES.TRANSLATE_DOCX}\``,
     `- Tra cứu quy tắc: \`${TOOL_NAMES.GET_RULES}\` | Xuất Word: \`${TOOL_NAMES.EXPORT_DOCX}\``,
-    `Ngôn ngữ đang bật trong Kho quy tắc: ${summary}.`,
+    `Tài liệu quy tắc đang bật: ${summary}.`,
     '</system-reminder>',
   ].join('\n')
 }
@@ -230,7 +228,7 @@ function buildPreStepReminderText(languages: readonly LanguageRuleSet[]): string
  */
 export function registerTranslationSkillProvider(
   ctx: SkillsContextLike,
-  ruleStore: RuleStore,
+  ruleStore: RuleDocStore,
 ): () => void {
   let unsubscribeRuleChange: (() => void) | null = null
 
@@ -247,11 +245,11 @@ export function registerTranslationSkillProvider(
     }
     control.signal.addEventListener('abort', onAbort, { once: true })
 
-    const buildCandidate = (languages: LanguageRuleSet[]): SkillCandidate => ({
+    const buildCandidate = (docs: RuleDocument[]): SkillCandidate => ({
       name: TRANSLATION_SKILL_NAME,
-      description: buildDynamicSkillDescription(languages),
+      description: buildDynamicSkillDescription(docs),
       whenToUse:
-        'Sử dụng khi người dùng yêu cầu dịch văn bản, link web, Google Docs công khai hoặc tệp .docx đính kèm theo quy tắc dịch của tổ chức, hoặc gõ lệnh /dich.',
+        'Sử dụng khi người dùng yêu cầu dịch văn bản, link web, Google Docs công khai hoặc tệp .docx đính kèm theo tài liệu quy tắc dịch của tổ chức, hoặc gõ lệnh /dich.',
       invocation: {
         modelInvocable: true,
         userInvocable: true,
@@ -265,13 +263,13 @@ export function registerTranslationSkillProvider(
     return {
       name: TRANSLATION_PROVIDER_NAME,
       async list() {
-        const languages = await ruleStore.listLanguages()
-        return [buildCandidate(languages)]
+        const docs = await ruleStore.listDocs({ enabledOnly: true })
+        return [buildCandidate(docs)]
       },
       async get(candidate): Promise<SkillDefinition | undefined> {
         if (candidate.name !== TRANSLATION_SKILL_NAME) return undefined
-        const languages = await ruleStore.listLanguages()
-        const fresh = buildCandidate(languages)
+        const docs = await ruleStore.listDocs({ enabledOnly: true })
+        const fresh = buildCandidate(docs)
         return {
           name: fresh.name,
           description: fresh.description,
@@ -279,7 +277,7 @@ export function registerTranslationSkillProvider(
           invocation: fresh.invocation,
           source: fresh.source,
           provider: fresh.provider,
-          content: buildDynamicSkillContent(languages),
+          content: buildDynamicSkillContent(docs),
         }
       },
     }
@@ -302,7 +300,7 @@ export function registerTranslationSkillProvider(
  */
 export function registerTranslationPreStepHook(
   ctx: PreStepContextLike,
-  ruleStore: RuleStore,
+  ruleStore: RuleDocStore,
 ): () => void {
   return ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
@@ -325,11 +323,11 @@ export function registerTranslationPreStepHook(
     }
 
     payload.signal?.throwIfAborted()
-    const languages = await ruleStore.listLanguages()
+    const docs = await ruleStore.listDocs({ enabledOnly: true })
     payload.signal?.throwIfAborted()
 
     const reminder = createUserMessage({
-      content: [{ type: 'text', text: buildPreStepReminderText(languages) }],
+      content: [{ type: 'text', text: buildPreStepReminderText(docs) }],
       source: {
         kind: 'gaip-translation-reminder',
         form: 'instructions',

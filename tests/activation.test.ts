@@ -11,7 +11,8 @@ import {
   type PreStepDecisionLike,
   type PreStepPayloadLike,
 } from '../src/activation/index.ts'
-import { HybridRuleStore } from '../src/storage/index.ts'
+import { parseTextRuleDocument } from '../src/rules/index.ts'
+import { HybridRuleDocStore } from '../src/storage/index.ts'
 import { TOOL_NAMES } from '../src/types.ts'
 
 describe('detectTranslationIntent', () => {
@@ -51,18 +52,31 @@ describe('detectTranslationIntent', () => {
   })
 })
 
-describe('Dynamic Skill Provider & agent/pre-step Hook', () => {
+describe('Dynamic Skill Provider & agent/pre-step Hook v0.2.0', () => {
   let tmpDir: string
-  let ruleStore: HybridRuleStore
+  let ruleStore: HybridRuleDocStore
 
   beforeEach(async () => {
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'gaip-tr-act-'))
-    ruleStore = new HybridRuleStore({
+    ruleStore = new HybridRuleDocStore({
       config: { storageMode: 'local' },
-      localFilePath: path.join(tmpDir, 'state.json'),
-      seedDefaults: true,
+      filePath: path.join(tmpDir, 'rule-docs.json'),
     })
     await ruleStore.init()
+
+    const initialDoc = parseTextRuleDocument(
+      '# Guide dịch Việt – Anh\n\nHỗ trợ MODE: NEWS và MODE: TRAVEL.',
+      {
+        id: 'doc-vi-en',
+        fileName: 'Guide_VI_EN.docx',
+        title: 'Guide dịch Việt – Anh',
+        sourceLang: 'vi',
+        targetLang: 'en',
+        role: 'rule',
+        actorEmail: 'editor@sungroup.com.vn',
+      },
+    )
+    await ruleStore.upsertDoc(initialDoc)
   })
 
   afterEach(async () => {
@@ -70,7 +84,7 @@ describe('Dynamic Skill Provider & agent/pre-step Hook', () => {
     await fs.rm(tmpDir, { recursive: true, force: true })
   })
 
-  it('registers dynamic "dich" skill and invalidates catalog when RuleStore changes', async () => {
+  it('registers dynamic "dich" skill listing enabled rule docs & modes and invalidates on RuleDocStore changes', async () => {
     const invalidate = vi.fn()
     const abortCtrl = new AbortController()
     let capturedProvider: SkillProvider | undefined
@@ -100,40 +114,40 @@ describe('Dynamic Skill Provider & agent/pre-step Hook', () => {
     expect(candidates[0].name).toBe(TRANSLATION_SKILL_NAME)
     expect(candidates[0].invocation.modelInvocable).toBe(true)
     expect(candidates[0].invocation.userInvocable).toBe(true)
-    expect(candidates[0].description).toContain('en')
+    expect(candidates[0].description).toContain('Guide dịch Việt – Anh')
+    expect(candidates[0].description).toContain('NEWS')
+    expect(candidates[0].description).toContain('TRAVEL')
 
     const def = await capturedProvider!.get(candidates[0], {})
+    expect(def?.content).toContain('Guide_VI_EN.docx')
     expect(def?.content).toContain(TOOL_NAMES.TRANSLATE_TEXT)
     expect(def?.content).toContain(TOOL_NAMES.TRANSLATE_DOCX)
     expect(def?.content).toContain(TOOL_NAMES.TRANSLATE_URL)
 
-    // Mutating RuleStore triggers control.invalidate()
-    await ruleStore.upsertLanguage(
+    // Mutating RuleDocStore triggers control.invalidate()
+    const koDoc = parseTextRuleDocument(
+      '# Guide dịch Việt – Hàn\n\nChế độ PR chính thức.',
       {
-        langCode: 'ko',
-        displayName: '한국어',
-        enabled: true,
-        styleGuidelines: ['Polite formal Korean'],
-        formattingRules: [],
-        doNotUse: [],
-        glossary: [],
-        examples: [],
-        contexts: [],
-        updatedBy: 'editor@sungroup.com.vn',
-        updatedAt: '2026-12-14T09:00:00.000Z',
+        id: 'doc-vi-ko',
+        fileName: 'Guide_VI_KO.md',
+        title: 'Guide dịch Việt – Hàn',
+        sourceLang: 'vi',
+        targetLang: 'ko',
+        role: 'rule',
+        actorEmail: 'editor@sungroup.com.vn',
       },
-      'editor@sungroup.com.vn',
     )
+    await ruleStore.upsertDoc(koDoc)
     expect(invalidate).toHaveBeenCalledTimes(1)
 
     const updatedList = await capturedProvider!.list({})
     const updatedCandidates =
       'candidates' in updatedList ? updatedList.candidates : updatedList
-    expect(updatedCandidates[0].description).toContain('ko')
+    expect(updatedCandidates[0].description).toContain('Guide dịch Việt – Hàn')
 
     // Dispose unsubscribes onChange listener
     dispose()
-    await ruleStore.deleteLanguage('ko', 'editor@sungroup.com.vn')
+    await ruleStore.deleteDoc('doc-vi-ko')
     expect(invalidate).toHaveBeenCalledTimes(1)
   })
 
@@ -175,7 +189,7 @@ describe('Dynamic Skill Provider & agent/pre-step Hook', () => {
       expect(normalRes.messages).toHaveLength(1)
     }
 
-    // 2. Translation intent -> appends <system-reminder>
+    // 2. Translation intent -> appends <system-reminder> listing enabled docs
     const trMsg = {
       id: 'm2',
       role: 'user',
@@ -191,6 +205,7 @@ describe('Dynamic Skill Provider & agent/pre-step Hook', () => {
       expect(trRes.messages).toHaveLength(2)
       const reminderText = JSON.stringify(trRes.messages[1].content)
       expect(reminderText).toContain('system-reminder')
+      expect(reminderText).toContain('Guide dịch Việt – Anh')
       expect(reminderText).toContain(TOOL_NAMES.TRANSLATE_TEXT)
     }
 

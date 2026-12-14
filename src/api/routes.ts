@@ -1,19 +1,24 @@
 import { z } from 'zod'
 import { buildDocxFromMarkdown, suggestDocxFileName } from '../docx/index.ts'
-import { isAbortError, translatePlainText } from '../engine/index.ts'
 import {
-  parseGlossaryCsv,
-  parseGlossaryJson,
-  resolveEffectiveRules,
+  DEFAULT_MAX_BYTES,
+  fetchPublicGoogleDocAsDocx,
+  IngestError,
+  type DnsLookupFn,
+} from '../ingest/index.ts'
+import {
+  parseDocxRuleDocument,
+  parseTextRuleDocument,
+  RuleDocParseError,
 } from '../rules/index.ts'
 import {
-  API_PREFIX,
-  ContextProfileSchema,
-  LanguageRuleSetSchema,
-  type LlmTextRunner,
-  type RuleStore,
+  API_ROUTES,
+  RuleDocUploadRequestSchema,
+  toRuleDocSummary,
+  type RuleDocFormat,
+  type RuleDocStore,
+  type RuleDocument,
   type TempDocxStore,
-  type TranslationResultPayload,
 } from '../types.ts'
 
 export type ConnectionFetchMethod = 'GET' | 'HEAD' | 'POST'
@@ -37,56 +42,25 @@ export interface ConnectionContextLike {
 }
 
 export const TRANSLATION_ROUTE_PATHS = [
-  `${API_PREFIX}/rules`,
-  `${API_PREFIX}/rules-delete`,
-  `${API_PREFIX}/glossary-import`,
-  `${API_PREFIX}/audit`,
-  `${API_PREFIX}/test-translate`,
-  `${API_PREFIX}/export-docx`,
-  `${API_PREFIX}/download`,
+  API_ROUTES.RULE_DOCS,
+  API_ROUTES.RULE_DOCS_DETAIL,
+  API_ROUTES.RULE_DOCS_UPLOAD,
+  API_ROUTES.RULE_DOCS_TOGGLE,
+  API_ROUTES.RULE_DOCS_DELETE,
+  API_ROUTES.EXPORT_DOCX,
+  API_ROUTES.DOWNLOAD,
 ] as const
 
 const DOCX_MIME =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
-const rulesPostSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('language'),
-    ruleSet: LanguageRuleSetSchema,
-    summary: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal('context'),
-    langCode: z.string().trim().min(1),
-    profile: ContextProfileSchema,
-    summary: z.string().optional(),
-  }),
-])
-
-const rulesDeleteSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('language'),
-    langCode: z.string().trim().min(1),
-  }),
-  z.object({
-    kind: z.literal('context'),
-    langCode: z.string().trim().min(1),
-    contextId: z.string().trim().min(1),
-  }),
-])
-
-const glossaryImportSchema = z.object({
-  langCode: z.string().trim().min(1),
-  contextId: z.string().trim().min(1).optional(),
-  format: z.enum(['csv', 'json']),
-  mode: z.enum(['merge', 'replace']),
-  content: z.string(),
+const toggleRuleDocSchema = z.object({
+  id: z.string().trim().min(1, 'Thiếu mã tài liệu cần bật/tắt.'),
+  enabled: z.boolean(),
 })
 
-const testTranslateSchema = z.object({
-  text: z.string().trim().min(1, 'Nội dung cần dịch không được để trống.'),
-  targetLang: z.string().trim().min(1, 'Thiếu mã ngôn ngữ đích.'),
-  contextId: z.string().trim().min(1).optional(),
+const deleteRuleDocSchema = z.object({
+  id: z.string().trim().min(1, 'Thiếu mã tài liệu cần xóa.'),
 })
 
 const exportDocxSchema = z.object({
@@ -185,102 +159,185 @@ function formatZodError(err: z.ZodError): string {
   return err.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ')
 }
 
+function isLegacyDocFileName(fileName: string | undefined): boolean {
+  if (!fileName) return false
+  return /\.doc$/i.test(fileName.trim())
+}
+
+function isTextFileName(fileName: string | undefined): boolean {
+  if (!fileName) return false
+  return /\.(md|markdown|txt)$/i.test(fileName.trim())
+}
+
+function inferTextFormat(fileName: string | undefined): Extract<RuleDocFormat, 'md' | 'txt'> {
+  if (fileName && /\.txt$/i.test(fileName.trim())) {
+    return 'txt'
+  }
+  return 'md'
+}
+
+function mapUploadErrorToResponse(err: unknown): Response {
+  if (err instanceof RuleDocParseError) {
+    if (err.code === 'LEGACY_DOC_UNSUPPORTED') {
+      return jsonResponse(
+        {
+          ok: false,
+          errorCode: err.code,
+          error: 'Định dạng .doc cũ không được hỗ trợ nạp vào Kho quy tắc.',
+          recoveryHint:
+            'Hãy mở tệp bằng Microsoft Word hoặc Google Docs, lưu lại dưới dạng .docx (Word Document) rồi tải lên lại.',
+        },
+        422,
+      )
+    }
+    return jsonResponse(
+      {
+        ok: false,
+        errorCode: err.code,
+        error: 'Tệp .docx không hợp lệ hoặc bị hỏng cấu trúc ZIP/OOXML.',
+        recoveryHint:
+          'Hãy kiểm tra tệp có mở bình thường trong Microsoft Word hay không, sau đó lưu lại thành tệp .docx chuẩn rồi thử lại.',
+      },
+      422,
+    )
+  }
+
+  if (err instanceof IngestError) {
+    const isClientInput =
+      err.code === 'URL_NOT_ALLOWED' ||
+      err.code === 'GDOCS_INVALID_URL' ||
+      err.code === 'DOCUMENT_TOO_LARGE'
+    return jsonResponse(
+      {
+        ok: false,
+        errorCode: err.code,
+        error: err.message,
+        ...(err.recoveryHint ? { recoveryHint: err.recoveryHint } : {}),
+      },
+      isClientInput ? 400 : 422,
+    )
+  }
+
+  if (err instanceof Error && err.message.startsWith('FIRESTORE_DOC_TOO_LARGE:')) {
+    return jsonResponse(
+      {
+        ok: false,
+        errorCode: 'DOCUMENT_TOO_LARGE',
+        error: 'Tài liệu quy tắc sau khi trích xuất vượt quá giới hạn lưu trữ.',
+        recoveryHint: 'Hãy chia nhỏ tài liệu quy tắc thành nhiều tệp gọn hơn rồi tải lên.',
+      },
+      422,
+    )
+  }
+
+  return jsonResponse(
+    {
+      ok: false,
+      errorCode: 'RULE_DOC_UPLOAD_FAILED',
+      error: err instanceof Error ? err.message : String(err),
+      recoveryHint: 'Vui lòng kiểm tra lại định dạng tệp (.docx, .md, .txt) hoặc liên kết Google Docs công khai rồi thử lại.',
+    },
+    422,
+  )
+}
+
 export interface TranslationRoutesDeps {
-  ruleStore: RuleStore
+  ruleStore: RuleDocStore
   tempStore: TempDocxStore
-  llm: LlmTextRunner
+  fetchImpl?: typeof fetch
+  lookup?: DnsLookupFn
 }
 
 /**
- * Creates the 7 exact-path HTTP route definitions for `@sungroup/gaip-translation`.
+ * Creates the 7 exact-path HTTP route definitions for `@sungroup/gaip-translation` v0.2.0.
  */
 export function createTranslationRoutes(
   deps: TranslationRoutesDeps,
 ): ConnectionFetchRoute[] {
-  const { ruleStore, tempStore, llm } = deps
+  const { ruleStore, tempStore, fetchImpl, lookup } = deps
 
   return [
-    // 1. GET & POST /api/gaip-translation/rules
+    // 1. GET /api/gaip-translation/rule-docs
     {
-      path: `${API_PREFIX}/rules`,
-      methods: ['GET', 'POST'],
+      path: API_ROUTES.RULE_DOCS,
+      methods: ['GET'],
       requestBody: 'buffered',
       async fetch(request: Request): Promise<Response> {
+        if (request.method !== 'GET') {
+          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+        }
         const actorEmail = extractActorEmail(request.headers)
-
-        if (request.method === 'GET') {
-          try {
-            const languages = await ruleStore.listLanguages()
-            return jsonResponse({
-              ok: true,
-              backend: ruleStore.getBackendKind(),
-              actorEmail,
-              languages,
-            })
-          } catch (err) {
-            return jsonResponse(
-              {
-                ok: false,
-                errorCode: 'RULES_READ_FAILED',
-                error: err instanceof Error ? err.message : String(err),
-              },
-              500,
-            )
-          }
+        try {
+          const docs = await ruleStore.listSummaries()
+          return jsonResponse({
+            ok: true,
+            backend: ruleStore.getBackendKind(),
+            actorEmail,
+            docs,
+          })
+        } catch (err) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'RULE_DOCS_READ_FAILED',
+              error: err instanceof Error ? err.message : String(err),
+            },
+            500,
+          )
         }
-
-        if (request.method === 'POST') {
-          const parsedBody = await readJsonBody(request)
-          if (!parsedBody.ok) return parsedBody.response
-
-          const validated = rulesPostSchema.safeParse(parsedBody.data)
-          if (!validated.success) {
-            return jsonResponse(
-              {
-                ok: false,
-                errorCode: 'VALIDATION_ERROR',
-                error: `Dữ liệu quy tắc không hợp lệ: ${formatZodError(validated.error)}`,
-              },
-              400,
-            )
-          }
-
-          try {
-            if (validated.data.kind === 'language') {
-              await ruleStore.upsertLanguage(
-                validated.data.ruleSet,
-                actorEmail,
-                validated.data.summary,
-              )
-            } else {
-              await ruleStore.upsertContext(
-                validated.data.langCode,
-                validated.data.profile,
-                actorEmail,
-                validated.data.summary,
-              )
-            }
-            const languages = await ruleStore.listLanguages()
-            return jsonResponse({ ok: true, languages })
-          } catch (err) {
-            return jsonResponse(
-              {
-                ok: false,
-                errorCode: 'RULES_WRITE_FAILED',
-                error: err instanceof Error ? err.message : String(err),
-              },
-              400,
-            )
-          }
-        }
-
-        return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
       },
     },
 
-    // 2. POST /api/gaip-translation/rules-delete
+    // 2. GET /api/gaip-translation/rule-docs-detail?id=...
     {
-      path: `${API_PREFIX}/rules-delete`,
+      path: API_ROUTES.RULE_DOCS_DETAIL,
+      methods: ['GET'],
+      requestBody: 'buffered',
+      async fetch(request: Request): Promise<Response> {
+        if (request.method !== 'GET') {
+          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+        }
+        const url = new URL(request.url, 'http://localhost')
+        const id = url.searchParams.get('id')?.trim() ?? ''
+        if (!id) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'MISSING_DOC_ID',
+              error: 'Thiếu tham số id tài liệu quy tắc.',
+            },
+            400,
+          )
+        }
+        try {
+          const doc = await ruleStore.getDoc(id)
+          if (!doc) {
+            return jsonResponse(
+              {
+                ok: false,
+                errorCode: 'RULE_DOC_NOT_FOUND',
+                error: 'Không tìm thấy tài liệu quy tắc với mã yêu cầu.',
+              },
+              404,
+            )
+          }
+          return jsonResponse({ ok: true, doc })
+        } catch (err) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'RULE_DOC_DETAIL_FAILED',
+              error: err instanceof Error ? err.message : String(err),
+            },
+            500,
+          )
+        }
+      },
+    },
+
+    // 3. POST /api/gaip-translation/rule-docs-upload
+    {
+      path: API_ROUTES.RULE_DOCS_UPLOAD,
       methods: ['POST'],
       requestBody: 'buffered',
       async fetch(request: Request): Promise<Response> {
@@ -291,7 +348,264 @@ export function createTranslationRoutes(
         const parsedBody = await readJsonBody(request)
         if (!parsedBody.ok) return parsedBody.response
 
-        const validated = rulesDeleteSchema.safeParse(parsedBody.data)
+        const validated = RuleDocUploadRequestSchema.safeParse(parsedBody.data)
+        if (!validated.success) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              error: `Dữ liệu tải lên tài liệu quy tắc không hợp lệ: ${formatZodError(validated.error)}`,
+              recoveryHint: 'Hãy chọn tệp .docx, .md, .txt hoặc dán đường dẫn Google Docs công khai hợp lệ.',
+            },
+            400,
+          )
+        }
+
+        const data = validated.data
+        const hasGoogleDocs = Boolean(data.googleDocsUrl)
+        const hasBase64 = Boolean(data.contentBase64)
+        const hasText = typeof data.contentText === 'string'
+
+        if (!hasGoogleDocs && !hasBase64 && !hasText) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'MISSING_INPUT',
+              error: 'Thiếu nội dung tài liệu: cần gửi tệp (.docx, .md, .txt) hoặc đường dẫn Google Docs.',
+              recoveryHint: 'Kéo thả tệp vào khung tải lên hoặc dán đường dẫn Google Docs đang bật "Anyone with the link".',
+            },
+            400,
+          )
+        }
+
+        try {
+          const existingDoc = data.replaceId
+            ? await ruleStore.getDoc(data.replaceId)
+            : null
+
+          const preservedId = existingDoc?.id
+          const preservedEnabled = existingDoc?.enabled
+          const resolvedSourceLang = data.sourceLang ?? existingDoc?.sourceLang
+          const resolvedTargetLang = data.targetLang ?? existingDoc?.targetLang
+          const resolvedRole = data.role ?? existingDoc?.role
+
+          let parsedDoc: RuleDocument
+
+          if (data.googleDocsUrl) {
+            const fetched = await fetchPublicGoogleDocAsDocx(data.googleDocsUrl, {
+              signal: request.signal,
+              fetchImpl,
+              lookup,
+            })
+            parsedDoc = parseDocxRuleDocument(fetched.buffer, {
+              fileName: data.fileName ?? fetched.fileName,
+              title: data.title,
+              sourceLang: resolvedSourceLang,
+              targetLang: resolvedTargetLang,
+              role: resolvedRole,
+              format: 'gdocs',
+              sourceUrl: data.googleDocsUrl,
+              id: preservedId,
+              enabled: preservedEnabled,
+              actorEmail,
+            })
+          } else if (data.contentBase64) {
+            if (isLegacyDocFileName(data.fileName)) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'LEGACY_DOC_UNSUPPORTED',
+                  error: 'Định dạng .doc cũ không được hỗ trợ nạp vào Kho quy tắc.',
+                  recoveryHint:
+                    'Hãy mở tệp bằng Microsoft Word hoặc Google Docs, lưu lại dưới dạng .docx (Word Document) rồi tải lên lại.',
+                },
+                422,
+              )
+            }
+
+            const decoded = Buffer.from(data.contentBase64, 'base64')
+            if (decoded.byteLength === 0) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'EMPTY_CONTENT',
+                  error: 'Tệp tải lên rỗng hoặc dữ liệu Base64 không hợp lệ.',
+                  recoveryHint: 'Hãy kiểm tra lại tệp nguồn và tải lên lại.',
+                },
+                400,
+              )
+            }
+            if (decoded.byteLength > DEFAULT_MAX_BYTES) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'DOCUMENT_TOO_LARGE',
+                  error: `Tệp vượt quá giới hạn dung lượng 15 MB (${(decoded.byteLength / (1024 * 1024)).toFixed(1)} MB).`,
+                  recoveryHint: 'Hãy nén hình ảnh hoặc tách tài liệu thành phần nhỏ hơn 15 MB trước khi nạp.',
+                },
+                400,
+              )
+            }
+
+            if (isTextFileName(data.fileName)) {
+              const text = decoded.toString('utf8')
+              if (!text.trim()) {
+                return jsonResponse(
+                  {
+                    ok: false,
+                    errorCode: 'EMPTY_CONTENT',
+                    error: 'Nội dung tệp văn bản không được để trống.',
+                    recoveryHint: 'Hãy chọn tệp .md hoặc .txt có chứa nội dung quy tắc.',
+                  },
+                  400,
+                )
+              }
+              parsedDoc = parseTextRuleDocument(text, {
+                fileName: data.fileName ?? 'rule-document.md',
+                title: data.title,
+                sourceLang: resolvedSourceLang,
+                targetLang: resolvedTargetLang,
+                role: resolvedRole,
+                format: inferTextFormat(data.fileName),
+                id: preservedId,
+                enabled: preservedEnabled,
+                actorEmail,
+              })
+            } else {
+              parsedDoc = parseDocxRuleDocument(new Uint8Array(decoded), {
+                fileName: data.fileName ?? 'rule-document.docx',
+                title: data.title,
+                sourceLang: resolvedSourceLang,
+                targetLang: resolvedTargetLang,
+                role: resolvedRole,
+                format: 'docx',
+                id: preservedId,
+                enabled: preservedEnabled,
+                actorEmail,
+              })
+            }
+          } else {
+            const text = data.contentText ?? ''
+            const textBytes = Buffer.byteLength(text, 'utf8')
+            if (!text.trim()) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'EMPTY_CONTENT',
+                  error: 'Nội dung tài liệu quy tắc không được để trống.',
+                  recoveryHint: 'Hãy chọn tệp .md hoặc .txt có nội dung quy tắc rồi thử lại.',
+                },
+                400,
+              )
+            }
+            if (textBytes > DEFAULT_MAX_BYTES) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'DOCUMENT_TOO_LARGE',
+                  error: 'Nội dung tài liệu vượt quá giới hạn dung lượng 15 MB.',
+                  recoveryHint: 'Hãy tách tài liệu thành các phần nhỏ hơn 15 MB trước khi nạp.',
+                },
+                400,
+              )
+            }
+
+            const format = inferTextFormat(data.fileName)
+            parsedDoc = parseTextRuleDocument(text, {
+              fileName: data.fileName ?? (format === 'txt' ? 'rule-document.txt' : 'rule-document.md'),
+              title: data.title,
+              sourceLang: resolvedSourceLang,
+              targetLang: resolvedTargetLang,
+              role: resolvedRole,
+              format,
+              id: preservedId,
+              enabled: preservedEnabled,
+              actorEmail,
+            })
+          }
+
+          const saved = await ruleStore.upsertDoc(parsedDoc)
+          const docs = await ruleStore.listSummaries()
+          return jsonResponse({
+            ok: true,
+            doc: toRuleDocSummary(saved),
+            docs,
+          })
+        } catch (err) {
+          return mapUploadErrorToResponse(err)
+        }
+      },
+    },
+
+    // 4. POST /api/gaip-translation/rule-docs-toggle
+    {
+      path: API_ROUTES.RULE_DOCS_TOGGLE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      async fetch(request: Request): Promise<Response> {
+        if (request.method !== 'POST') {
+          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+        }
+        const actorEmail = extractActorEmail(request.headers)
+        const parsedBody = await readJsonBody(request)
+        if (!parsedBody.ok) return parsedBody.response
+
+        const validated = toggleRuleDocSchema.safeParse(parsedBody.data)
+        if (!validated.success) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              error: `Yêu cầu bật/tắt không hợp lệ: ${formatZodError(validated.error)}`,
+            },
+            400,
+          )
+        }
+
+        try {
+          const updated = await ruleStore.setEnabled(
+            validated.data.id,
+            validated.data.enabled,
+            actorEmail,
+          )
+          if (!updated) {
+            return jsonResponse(
+              {
+                ok: false,
+                errorCode: 'RULE_DOC_NOT_FOUND',
+                error: 'Không tìm thấy tài liệu quy tắc cần thay đổi trạng thái.',
+              },
+              404,
+            )
+          }
+          const docs = await ruleStore.listSummaries()
+          return jsonResponse({ ok: true, docs })
+        } catch (err) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'RULE_DOC_TOGGLE_FAILED',
+              error: err instanceof Error ? err.message : String(err),
+            },
+            500,
+          )
+        }
+      },
+    },
+
+    // 5. POST /api/gaip-translation/rule-docs-delete
+    {
+      path: API_ROUTES.RULE_DOCS_DELETE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      async fetch(request: Request): Promise<Response> {
+        if (request.method !== 'POST') {
+          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+        }
+        const parsedBody = await readJsonBody(request)
+        if (!parsedBody.ok) return parsedBody.response
+
+        const validated = deleteRuleDocSchema.safeParse(parsedBody.data)
         if (!validated.success) {
           return jsonResponse(
             {
@@ -304,198 +618,25 @@ export function createTranslationRoutes(
         }
 
         try {
-          if (validated.data.kind === 'language') {
-            await ruleStore.deleteLanguage(validated.data.langCode, actorEmail)
-          } else {
-            await ruleStore.deleteContext(
-              validated.data.langCode,
-              validated.data.contextId,
-              actorEmail,
-            )
-          }
-          const languages = await ruleStore.listLanguages()
-          return jsonResponse({ ok: true, languages })
+          await ruleStore.deleteDoc(validated.data.id)
+          const docs = await ruleStore.listSummaries()
+          return jsonResponse({ ok: true, docs })
         } catch (err) {
           return jsonResponse(
             {
               ok: false,
-              errorCode: 'RULES_DELETE_FAILED',
+              errorCode: 'RULE_DOC_DELETE_FAILED',
               error: err instanceof Error ? err.message : String(err),
             },
             500,
           )
-        }
-      },
-    },
-
-    // 3. POST /api/gaip-translation/glossary-import
-    {
-      path: `${API_PREFIX}/glossary-import`,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      async fetch(request: Request): Promise<Response> {
-        if (request.method !== 'POST') {
-          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
-        }
-        const actorEmail = extractActorEmail(request.headers)
-        const parsedBody = await readJsonBody(request)
-        if (!parsedBody.ok) return parsedBody.response
-
-        const validated = glossaryImportSchema.safeParse(parsedBody.data)
-        if (!validated.success) {
-          return jsonResponse(
-            {
-              ok: false,
-              errorCode: 'VALIDATION_ERROR',
-              error: `Tham số nhập Glossary không hợp lệ: ${formatZodError(validated.error)}`,
-            },
-            400,
-          )
-        }
-
-        const { langCode, contextId, format, mode, content } = validated.data
-        const parseResult =
-          format === 'csv'
-            ? parseGlossaryCsv(content)
-            : parseGlossaryJson(content)
-
-        if (!parseResult.ok) {
-          return jsonResponse(
-            {
-              ok: false,
-              error:
-                parseResult.errors[0]?.message ??
-                'Nội dung Glossary không hợp lệ.',
-              errors: parseResult.errors,
-            },
-            400,
-          )
-        }
-
-        try {
-          const stats = await ruleStore.importGlossary(
-            langCode,
-            contextId,
-            parseResult.entries,
-            mode,
-            actorEmail,
-          )
-          const languages = await ruleStore.listLanguages()
-          return jsonResponse({ ok: true, stats, languages })
-        } catch (err) {
-          return jsonResponse(
-            {
-              ok: false,
-              error: err instanceof Error ? err.message : String(err),
-            },
-            400,
-          )
-        }
-      },
-    },
-
-    // 4. GET /api/gaip-translation/audit
-    {
-      path: `${API_PREFIX}/audit`,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      async fetch(request: Request): Promise<Response> {
-        if (request.method !== 'GET') {
-          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
-        }
-        try {
-          const url = new URL(request.url, 'http://localhost')
-          const rawLimit = Number(url.searchParams.get('limit') ?? '50')
-          const limit = Number.isFinite(rawLimit)
-            ? Math.max(1, Math.min(200, Math.floor(rawLimit)))
-            : 50
-          const entries = await ruleStore.listAudit(limit)
-          return jsonResponse({ ok: true, entries })
-        } catch (err) {
-          return jsonResponse(
-            {
-              ok: false,
-              errorCode: 'AUDIT_READ_FAILED',
-              error: err instanceof Error ? err.message : String(err),
-            },
-            500,
-          )
-        }
-      },
-    },
-
-    // 5. POST /api/gaip-translation/test-translate
-    {
-      path: `${API_PREFIX}/test-translate`,
-      methods: ['POST'],
-      requestBody: 'buffered',
-      async fetch(request: Request): Promise<Response> {
-        if (request.method !== 'POST') {
-          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
-        }
-        const parsedBody = await readJsonBody(request)
-        if (!parsedBody.ok) return parsedBody.response
-
-        const validated = testTranslateSchema.safeParse(parsedBody.data)
-        if (!validated.success) {
-          const payload: TranslationResultPayload = {
-            ok: false,
-            errorCode: 'VALIDATION_ERROR',
-            error: formatZodError(validated.error),
-          }
-          return jsonResponse(payload, 400)
-        }
-
-        const { text, targetLang, contextId } = validated.data
-        try {
-          const languages = await ruleStore.listLanguages()
-          const rules = resolveEffectiveRules(languages, targetLang, {
-            contextId,
-            sourceText: text,
-          })
-          const { translatedText, postCheck } = await translatePlainText(
-            llm,
-            text,
-            rules,
-            request.signal,
-          )
-
-          const payload: TranslationResultPayload = {
-            ok: true,
-            sourceType: 'text',
-            targetLang: rules.langCode,
-            targetLangName: rules.displayName,
-            ...(rules.contextId ? { contextId: rules.contextId } : {}),
-            ...(rules.contextName ? { contextName: rules.contextName } : {}),
-            hasRuleSet: rules.hasRuleSet,
-            translatedText,
-            postCheck,
-            ...(!rules.hasRuleSet
-              ? {
-                  notice: `Ngôn ngữ "${rules.langCode}" chưa có bộ quy tắc đang bật; bản dịch sử dụng chế độ dịch chuẩn chung.`,
-                }
-              : {}),
-          }
-          return jsonResponse(payload)
-        } catch (err) {
-          const aborted = isAbortError(err)
-          const payload: TranslationResultPayload = {
-            ok: false,
-            errorCode: aborted ? 'ABORTED' : 'TRANSLATION_FAILED',
-            error: aborted
-              ? 'Yêu cầu dịch thử đã bị hủy.'
-              : err instanceof Error
-                ? err.message
-                : String(err),
-          }
-          return jsonResponse(payload, aborted ? 499 : 500)
         }
       },
     },
 
     // 6. POST /api/gaip-translation/export-docx
     {
-      path: `${API_PREFIX}/export-docx`,
+      path: API_ROUTES.EXPORT_DOCX,
       methods: ['POST'],
       requestBody: 'buffered',
       async fetch(request: Request): Promise<Response> {
@@ -547,7 +688,7 @@ export function createTranslationRoutes(
 
     // 7. GET /api/gaip-translation/download?id=<uuid>
     {
-      path: `${API_PREFIX}/download`,
+      path: API_ROUTES.DOWNLOAD,
       methods: ['GET'],
       requestBody: 'buffered',
       async fetch(request: Request): Promise<Response> {

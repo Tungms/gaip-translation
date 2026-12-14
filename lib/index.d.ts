@@ -17,151 +17,216 @@ declare const TOOL_NAMES: {
   readonly EXPORT_DOCX: "translation_export_docx";
 };
 type ToolName = (typeof TOOL_NAMES)[keyof typeof TOOL_NAMES];
-declare const GlossaryEntrySchema: z.ZodObject<{
-  id: z.ZodString;
-  source: z.ZodString;
-  target: z.ZodString;
-  keepOriginal: z.ZodBoolean;
-  caseSensitive: z.ZodBoolean;
-  note: z.ZodOptional<z.ZodString>;
-}, z.core.$strip>;
-type GlossaryEntry = z.infer<typeof GlossaryEntrySchema>;
-declare const DoNotUseEntrySchema: z.ZodObject<{
-  id: z.ZodString;
-  term: z.ZodString;
-  replacement: z.ZodOptional<z.ZodString>;
-  note: z.ZodOptional<z.ZodString>;
-}, z.core.$strip>;
-type DoNotUseEntry = z.infer<typeof DoNotUseEntrySchema>;
-declare const TranslationExampleSchema: z.ZodObject<{
-  id: z.ZodString;
-  source: z.ZodString;
-  target: z.ZodString;
-  note: z.ZodOptional<z.ZodString>;
-}, z.core.$strip>;
-type TranslationExample = z.infer<typeof TranslationExampleSchema>;
-declare const ContextProfileSchema: z.ZodObject<{
-  id: z.ZodString;
-  name: z.ZodString;
-  triggerKeywords: z.ZodArray<z.ZodString>;
-  extraStyleGuidelines: z.ZodArray<z.ZodString>;
-  extraFormattingRules: z.ZodArray<z.ZodString>;
-  glossaryOverrides: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    source: z.ZodString;
-    target: z.ZodString;
-    keepOriginal: z.ZodBoolean;
-    caseSensitive: z.ZodBoolean;
-    note: z.ZodOptional<z.ZodString>;
-  }, z.core.$strip>>;
-  doNotUseOverrides: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    term: z.ZodString;
-    replacement: z.ZodOptional<z.ZodString>;
-    note: z.ZodOptional<z.ZodString>;
-  }, z.core.$strip>>;
-  examples: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    source: z.ZodString;
-    target: z.ZodString;
-    note: z.ZodOptional<z.ZodString>;
-  }, z.core.$strip>>;
-  updatedBy: z.ZodString;
-  updatedAt: z.ZodString;
-}, z.core.$strip>;
-type ContextProfile = z.infer<typeof ContextProfileSchema>;
-declare const LanguageRuleSetSchema: z.ZodObject<{
-  langCode: z.ZodString;
-  displayName: z.ZodString;
-  enabled: z.ZodBoolean;
-  styleGuidelines: z.ZodArray<z.ZodString>;
-  formattingRules: z.ZodArray<z.ZodString>;
-  doNotUse: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    term: z.ZodString;
-    replacement: z.ZodOptional<z.ZodString>;
-    note: z.ZodOptional<z.ZodString>;
-  }, z.core.$strip>>;
-  glossary: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    source: z.ZodString;
-    target: z.ZodString;
-    keepOriginal: z.ZodBoolean;
-    caseSensitive: z.ZodBoolean;
-    note: z.ZodOptional<z.ZodString>;
-  }, z.core.$strip>>;
-  examples: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    source: z.ZodString;
-    target: z.ZodString;
-    note: z.ZodOptional<z.ZodString>;
-  }, z.core.$strip>>;
-  contexts: z.ZodArray<z.ZodObject<{
-    id: z.ZodString;
-    name: z.ZodString;
-    triggerKeywords: z.ZodArray<z.ZodString>;
-    extraStyleGuidelines: z.ZodArray<z.ZodString>;
-    extraFormattingRules: z.ZodArray<z.ZodString>;
-    glossaryOverrides: z.ZodArray<z.ZodObject<{
-      id: z.ZodString;
-      source: z.ZodString;
-      target: z.ZodString;
-      keepOriginal: z.ZodBoolean;
-      caseSensitive: z.ZodBoolean;
-      note: z.ZodOptional<z.ZodString>;
-    }, z.core.$strip>>;
-    doNotUseOverrides: z.ZodArray<z.ZodObject<{
-      id: z.ZodString;
-      term: z.ZodString;
-      replacement: z.ZodOptional<z.ZodString>;
-      note: z.ZodOptional<z.ZodString>;
-    }, z.core.$strip>>;
-    examples: z.ZodArray<z.ZodObject<{
-      id: z.ZodString;
-      source: z.ZodString;
-      target: z.ZodString;
-      note: z.ZodOptional<z.ZodString>;
-    }, z.core.$strip>>;
-    updatedBy: z.ZodString;
-    updatedAt: z.ZodString;
-  }, z.core.$strip>>;
-  updatedBy: z.ZodString;
-  updatedAt: z.ZodString;
-}, z.core.$strip>;
-type LanguageRuleSet = z.infer<typeof LanguageRuleSetSchema>;
-declare const RuleAuditActionSchema: z.ZodEnum<{
-  create: "create";
-  update: "update";
-  delete: "delete";
-  import: "import";
+declare const API_ROUTES: {
+  readonly RULE_DOCS: "/api/gaip-translation/rule-docs";
+  readonly RULE_DOCS_DETAIL: "/api/gaip-translation/rule-docs-detail";
+  readonly RULE_DOCS_UPLOAD: "/api/gaip-translation/rule-docs-upload";
+  readonly RULE_DOCS_TOGGLE: "/api/gaip-translation/rule-docs-toggle";
+  readonly RULE_DOCS_DELETE: "/api/gaip-translation/rule-docs-delete";
+  readonly EXPORT_DOCX: "/api/gaip-translation/export-docx";
+  readonly DOWNLOAD: "/api/gaip-translation/download";
+};
+type ApiRoute = (typeof API_ROUTES)[keyof typeof API_ROUTES];
+declare const RuleDocRoleSchema: z.ZodEnum<{
+  rule: "rule";
+  reference: "reference";
 }>;
-type RuleAuditAction = z.infer<typeof RuleAuditActionSchema>;
-declare const RuleAuditEntrySchema: z.ZodObject<{
+type RuleDocRole = z.infer<typeof RuleDocRoleSchema>;
+declare const RuleDocFormatSchema: z.ZodEnum<{
+  docx: "docx";
+  md: "md";
+  txt: "txt";
+  gdocs: "gdocs";
+}>;
+type RuleDocFormat = z.infer<typeof RuleDocFormatSchema>;
+declare const RuleDocSectionKindSchema: z.ZodEnum<{
+  core: "core";
+  glossary: "glossary";
+  sensitive: "sensitive";
+  prompt: "prompt";
+  general: "general";
+}>;
+type RuleDocSectionKind = z.infer<typeof RuleDocSectionKindSchema>;
+declare const RuleDocSectionSchema: z.ZodObject<{
   id: z.ZodString;
-  timestamp: z.ZodString;
-  actorEmail: z.ZodString;
-  langCode: z.ZodString;
-  contextId: z.ZodOptional<z.ZodString>;
-  action: z.ZodEnum<{
-    create: "create";
-    update: "update";
-    delete: "delete";
-    import: "import";
+  heading: z.ZodString;
+  level: z.ZodNumber;
+  markdown: z.ZodString;
+  chars: z.ZodNumber;
+  tablesCount: z.ZodNumber;
+  tableRowsCount: z.ZodNumber;
+  kind: z.ZodEnum<{
+    core: "core";
+    glossary: "glossary";
+    sensitive: "sensitive";
+    prompt: "prompt";
+    general: "general";
   }>;
-  summary: z.ZodString;
 }, z.core.$strip>;
-type RuleAuditEntry = z.infer<typeof RuleAuditEntrySchema>;
-interface EffectiveRules {
-  langCode: string;
-  displayName: string;
-  hasRuleSet: boolean;
-  contextId?: string;
-  contextName?: string;
-  styleGuidelines: string[];
-  formattingRules: string[];
-  doNotUse: DoNotUseEntry[];
-  glossary: GlossaryEntry[];
-  examples: TranslationExample[];
+type RuleDocSection = z.infer<typeof RuleDocSectionSchema>;
+declare const IndexedGlossaryRowSchema: z.ZodObject<{
+  source: z.ZodString;
+  target: z.ZodString;
+  avoid: z.ZodOptional<z.ZodString>;
+  note: z.ZodOptional<z.ZodString>;
+  sectionHeading: z.ZodString;
+  keepOriginal: z.ZodBoolean;
+}, z.core.$strip>;
+type IndexedGlossaryRow = z.infer<typeof IndexedGlossaryRowSchema>;
+declare const RuleDocumentSchema: z.ZodObject<{
+  id: z.ZodString;
+  title: z.ZodString;
+  fileName: z.ZodString;
+  sourceLang: z.ZodString;
+  targetLang: z.ZodString;
+  role: z.ZodEnum<{
+    rule: "rule";
+    reference: "reference";
+  }>;
+  format: z.ZodEnum<{
+    docx: "docx";
+    md: "md";
+    txt: "txt";
+    gdocs: "gdocs";
+  }>;
+  sourceUrl: z.ZodOptional<z.ZodString>;
+  enabled: z.ZodBoolean;
+  rawMarkdown: z.ZodString;
+  sections: z.ZodArray<z.ZodObject<{
+    id: z.ZodString;
+    heading: z.ZodString;
+    level: z.ZodNumber;
+    markdown: z.ZodString;
+    chars: z.ZodNumber;
+    tablesCount: z.ZodNumber;
+    tableRowsCount: z.ZodNumber;
+    kind: z.ZodEnum<{
+      core: "core";
+      glossary: "glossary";
+      sensitive: "sensitive";
+      prompt: "prompt";
+      general: "general";
+    }>;
+  }, z.core.$strip>>;
+  indexedTerms: z.ZodArray<z.ZodObject<{
+    source: z.ZodString;
+    target: z.ZodString;
+    avoid: z.ZodOptional<z.ZodString>;
+    note: z.ZodOptional<z.ZodString>;
+    sectionHeading: z.ZodString;
+    keepOriginal: z.ZodBoolean;
+  }, z.core.$strip>>;
+  detectedModes: z.ZodArray<z.ZodString>;
+  totalChars: z.ZodNumber;
+  sectionsCount: z.ZodNumber;
+  tablesCount: z.ZodNumber;
+  tableRowsCount: z.ZodNumber;
+  updatedBy: z.ZodString;
+  updatedAt: z.ZodString;
+}, z.core.$strip>;
+type RuleDocument = z.infer<typeof RuleDocumentSchema>;
+declare const RuleDocSectionPreviewSchema: z.ZodObject<{
+  id: z.ZodString;
+  heading: z.ZodString;
+  level: z.ZodNumber;
+  chars: z.ZodNumber;
+  tablesCount: z.ZodNumber;
+  tableRowsCount: z.ZodNumber;
+  kind: z.ZodEnum<{
+    core: "core";
+    glossary: "glossary";
+    sensitive: "sensitive";
+    prompt: "prompt";
+    general: "general";
+  }>;
+}, z.core.$strip>;
+type RuleDocSectionPreview = z.infer<typeof RuleDocSectionPreviewSchema>;
+declare const RuleDocSummarySchema: z.ZodObject<{
+  id: z.ZodString;
+  title: z.ZodString;
+  fileName: z.ZodString;
+  sourceLang: z.ZodString;
+  targetLang: z.ZodString;
+  role: z.ZodEnum<{
+    rule: "rule";
+    reference: "reference";
+  }>;
+  format: z.ZodEnum<{
+    docx: "docx";
+    md: "md";
+    txt: "txt";
+    gdocs: "gdocs";
+  }>;
+  sourceUrl: z.ZodOptional<z.ZodString>;
+  enabled: z.ZodBoolean;
+  detectedModes: z.ZodArray<z.ZodString>;
+  totalChars: z.ZodNumber;
+  sectionsCount: z.ZodNumber;
+  tablesCount: z.ZodNumber;
+  tableRowsCount: z.ZodNumber;
+  termsCount: z.ZodNumber;
+  sectionsPreview: z.ZodArray<z.ZodObject<{
+    id: z.ZodString;
+    heading: z.ZodString;
+    level: z.ZodNumber;
+    chars: z.ZodNumber;
+    tablesCount: z.ZodNumber;
+    tableRowsCount: z.ZodNumber;
+    kind: z.ZodEnum<{
+      core: "core";
+      glossary: "glossary";
+      sensitive: "sensitive";
+      prompt: "prompt";
+      general: "general";
+    }>;
+  }, z.core.$strip>>;
+  updatedBy: z.ZodString;
+  updatedAt: z.ZodString;
+}, z.core.$strip>;
+type RuleDocSummary = z.infer<typeof RuleDocSummarySchema>;
+declare const AppliedRuleDocRefSchema: z.ZodObject<{
+  id: z.ZodString;
+  title: z.ZodString;
+  fileName: z.ZodString;
+  role: z.ZodEnum<{
+    rule: "rule";
+    reference: "reference";
+  }>;
+  sourceLang: z.ZodString;
+  targetLang: z.ZodString;
+  detectedModes: z.ZodArray<z.ZodString>;
+}, z.core.$strip>;
+type AppliedRuleDocRef = z.infer<typeof AppliedRuleDocRefSchema>;
+declare const RuleDocUploadRequestSchema: z.ZodObject<{
+  fileName: z.ZodOptional<z.ZodString>;
+  title: z.ZodOptional<z.ZodString>;
+  sourceLang: z.ZodOptional<z.ZodString>;
+  targetLang: z.ZodOptional<z.ZodString>;
+  role: z.ZodOptional<z.ZodEnum<{
+    rule: "rule";
+    reference: "reference";
+  }>>;
+  replaceId: z.ZodOptional<z.ZodString>;
+  contentBase64: z.ZodOptional<z.ZodString>;
+  contentText: z.ZodOptional<z.ZodString>;
+  googleDocsUrl: z.ZodOptional<z.ZodString>;
+}, z.core.$strip>;
+type RuleDocUploadRequest = z.infer<typeof RuleDocUploadRequestSchema>;
+interface AssembledRuleContext {
+  sourceLang: string;
+  targetLang: string;
+  targetLangName: string;
+  requestedMode?: string;
+  hasRuleDocs: boolean;
+  appliedDocs: AppliedRuleDocRef[];
+  systemInstructions: string;
+  matchedTerms: IndexedGlossaryRow[];
+  avoidTerms: Array<{
+    term: string;
+    replacement?: string;
+    sectionHeading: string;
+  }>;
+  expectsNotesToVerify: boolean;
 }
 interface PostCheckIssue {
   kind: 'do_not_use' | 'keep_original_missing';
@@ -195,13 +260,15 @@ type TranslationSourceType = 'text' | 'url' | 'docx' | 'gdocs';
 type TranslationResultPayload = {
   ok: true;
   sourceType: TranslationSourceType;
+  sourceLang?: string;
   targetLang: string;
   targetLangName: string;
-  contextId?: string;
-  contextName?: string;
+  mode?: string;
   hasRuleSet: boolean;
+  appliedRuleDocs: AppliedRuleDocRef[];
   translatedText: string;
   translatedMarkdown?: string;
+  notesToVerify?: string[];
   title?: string;
   sourceName?: string;
   downloadId?: string;
@@ -223,13 +290,6 @@ interface TempDocxMetadata {
   expiresAt: number;
   sizeBytes: number;
 }
-type GlossaryImportMode = 'merge' | 'replace';
-interface GlossaryImportResult {
-  added: number;
-  updated: number;
-  skipped: number;
-  total: number;
-}
 type RuleStoreBackendKind = 'firestore' | 'local';
 interface PluginConfig {
   storageMode?: 'auto' | 'firestore' | 'local';
@@ -237,18 +297,23 @@ interface PluginConfig {
   firestoreDatabase?: string;
   tempDocxTtlHours?: number;
 }
-interface RuleStore {
+interface RuleDocStore {
   init(): Promise<void>;
   close(): Promise<void>;
   getBackendKind(): RuleStoreBackendKind;
-  listLanguages(): Promise<LanguageRuleSet[]>;
-  getLanguage(langCode: string): Promise<LanguageRuleSet | null>;
-  upsertLanguage(ruleSet: LanguageRuleSet, actorEmail: string, summary?: string): Promise<LanguageRuleSet>;
-  deleteLanguage(langCode: string, actorEmail: string): Promise<boolean>;
-  upsertContext(langCode: string, profile: ContextProfile, actorEmail: string, summary?: string): Promise<LanguageRuleSet>;
-  deleteContext(langCode: string, contextId: string, actorEmail: string): Promise<LanguageRuleSet | null>;
-  importGlossary(langCode: string, contextId: string | undefined, entries: GlossaryEntry[], mode: GlossaryImportMode, actorEmail: string): Promise<GlossaryImportResult>;
-  listAudit(limit?: number): Promise<RuleAuditEntry[]>;
+  listDocs(filter?: {
+    targetLang?: string;
+    sourceLang?: string;
+    enabledOnly?: boolean;
+  }): Promise<RuleDocument[]>;
+  listSummaries(filter?: {
+    targetLang?: string;
+    sourceLang?: string;
+  }): Promise<RuleDocSummary[]>;
+  getDoc(id: string): Promise<RuleDocument | null>;
+  upsertDoc(doc: RuleDocument): Promise<RuleDocument>;
+  setEnabled(id: string, enabled: boolean, actorEmail: string): Promise<RuleDocument | null>;
+  deleteDoc(id: string): Promise<boolean>;
   onChange(listener: () => void): () => void;
 }
 interface LlmTextRunner {
@@ -269,6 +334,8 @@ interface TempDocxStore {
   cleanupExpired(): Promise<number>;
   startCleanupTimer(): () => void;
 }
+/** Project a full RuleDocument into its lightweight RuleDocSummary representation. */
+declare function toRuleDocSummary(doc: RuleDocument): RuleDocSummary;
 //#endregion
 //#region src/activation/index.d.ts
 declare module '@deepseek-ai/dsh-llm' {
@@ -336,14 +403,23 @@ declare function detectTranslationIntent(text: string): boolean;
  * Registers the dynamic `dich` skill provider on `ctx.skills` and automatically
  * invalidates the skill catalog whenever `ruleStore` changes.
  */
-declare function registerTranslationSkillProvider(ctx: SkillsContextLike, ruleStore: RuleStore): () => void;
+declare function registerTranslationSkillProvider(ctx: SkillsContextLike, ruleStore: RuleDocStore): () => void;
 /**
  * Registers the lightweight `agent/pre-step` waterfall hook that injects a short
  * `<system-reminder>` ONLY when the latest user message expresses translation intent
  * and no `translation_*` tool has run in the current turn yet.
  * Works across all presets (`minimal`, `standard`, `ptc`, `genai`).
  */
-declare function registerTranslationPreStepHook(ctx: PreStepContextLike, ruleStore: RuleStore): () => void;
+declare function registerTranslationPreStepHook(ctx: PreStepContextLike, ruleStore: RuleDocStore): () => void;
+//#endregion
+//#region src/ingest/ssrf.d.ts
+interface DnsLookupAddress {
+  address: string;
+  family: number;
+}
+type DnsLookupFn = (hostname: string, options: {
+  all: true;
+}) => Promise<DnsLookupAddress[]>;
 //#endregion
 //#region src/api/routes.d.ts
 type ConnectionFetchMethod = 'GET' | 'HEAD' | 'POST';
@@ -362,7 +438,7 @@ interface ConnectionContextLike {
     readonly fetch: HostConnectionFetchLike;
   };
 }
-declare const TRANSLATION_ROUTE_PATHS: readonly ["/api/gaip-translation/rules", "/api/gaip-translation/rules-delete", "/api/gaip-translation/glossary-import", "/api/gaip-translation/audit", "/api/gaip-translation/test-translate", "/api/gaip-translation/export-docx", "/api/gaip-translation/download"];
+declare const TRANSLATION_ROUTE_PATHS: readonly ["/api/gaip-translation/rule-docs", "/api/gaip-translation/rule-docs-detail", "/api/gaip-translation/rule-docs-upload", "/api/gaip-translation/rule-docs-toggle", "/api/gaip-translation/rule-docs-delete", "/api/gaip-translation/export-docx", "/api/gaip-translation/download"];
 /**
  * Extracts the authenticated actor email from IAP or OAuth2 proxy headers,
  * falling back to `'local-user'` on Desktop or unauthenticated local setups.
@@ -374,27 +450,19 @@ declare function extractActorEmail(headers: Headers): string;
  */
 declare function contentDispositionSafe(fileName: string): string;
 interface TranslationRoutesDeps {
-  ruleStore: RuleStore;
+  ruleStore: RuleDocStore;
   tempStore: TempDocxStore;
-  llm: LlmTextRunner;
+  fetchImpl?: typeof fetch;
+  lookup?: DnsLookupFn;
 }
 /**
- * Creates the 7 exact-path HTTP route definitions for `@sungroup/gaip-translation`.
+ * Creates the 7 exact-path HTTP route definitions for `@sungroup/gaip-translation` v0.2.0.
  */
 declare function createTranslationRoutes(deps: TranslationRoutesDeps): ConnectionFetchRoute[];
 /**
  * Registers all 7 exact-path routes on `ctx.connection.fetch` and returns a composite disposer.
  */
 declare function registerTranslationRoutes(ctx: ConnectionContextLike, deps: TranslationRoutesDeps): () => Promise<void>;
-//#endregion
-//#region src/ingest/ssrf.d.ts
-interface DnsLookupAddress {
-  address: string;
-  family: number;
-}
-type DnsLookupFn = (hostname: string, options: {
-  all: true;
-}) => Promise<DnsLookupAddress[]>;
 //#endregion
 //#region src/tools/index.d.ts
 interface ToolsContextLike {
@@ -403,7 +471,7 @@ interface ToolsContextLike {
   };
 }
 interface TranslationToolsDeps {
-  ruleStore: RuleStore;
+  ruleStore: RuleDocStore;
   tempStore: TempDocxStore;
   llm: LlmTextRunner;
   fetchImpl?: typeof fetch;
@@ -411,7 +479,7 @@ interface TranslationToolsDeps {
   chromiumPath?: string;
 }
 /**
- * Builds the 5 global Host tool definitions for `@sungroup/gaip-translation`.
+ * Builds the 5 global Host tool definitions for `@sungroup/gaip-translation` v0.2.0.
  */
 declare function createTranslationTools(deps: TranslationToolsDeps): ToolDefinition[];
 /**
@@ -429,11 +497,11 @@ declare const name = "gaip-translation";
 declare const inject: readonly ["tools", "connection", "storage", "llm", "agentDefaultModel"];
 declare const Config: Schema<PluginConfig>;
 /**
- * Host entrypoint for `@sungroup/gaip-translation`.
- * Initializes the two-tier RuleStore (Firestore REST v1 with local `ctx.storage.domain` fallback),
+ * Host entrypoint for `@sungroup/gaip-translation` v0.2.0.
+ * Initializes the document-first HybridRuleDocStore (Firestore REST v1 with local `ctx.storage.domain` fallback),
  * temporary `.docx` store with TTL cleanup, 7 exact-path HTTP routes, 5 global Host tools,
  * dynamic `dich` skill provider, and lightweight `agent/pre-step` auto-activation hook.
  */
 declare function apply(ctx: Context, config?: PluginConfig): Promise<void>;
 //#endregion
-export { API_PREFIX, Config, type ConnectionFetchRoute, ContextProfile, ContextProfileSchema, DoNotUseEntry, DoNotUseEntrySchema, DocumentBlock, EffectiveRules, GlossaryEntry, GlossaryEntrySchema, GlossaryImportMode, GlossaryImportResult, IngestedWebDocument, LanguageRuleSet, LanguageRuleSetSchema, LlmTextRunner, PANEL_ID, PLUGIN_ID, PluginConfig, PostCheckIssue, PostCheckResult, RuleAuditAction, RuleAuditActionSchema, RuleAuditEntry, RuleAuditEntrySchema, RuleStore, RuleStoreBackendKind, STORAGE_DOMAIN, TOOL_NAMES, TRANSLATION_PROVIDER_NAME, TRANSLATION_ROUTE_PATHS, TRANSLATION_SKILL_NAME, TempDocxMetadata, TempDocxStore, ToolName, TranslationExample, TranslationExampleSchema, TranslationResultPayload, TranslationSourceType, apply, contentDispositionSafe, createTranslationRoutes, createTranslationTools, detectTranslationIntent, extractActorEmail, inject, name, registerTranslationPreStepHook, registerTranslationRoutes, registerTranslationSkillProvider, registerTranslationTools };
+export { API_PREFIX, API_ROUTES, ApiRoute, AppliedRuleDocRef, AppliedRuleDocRefSchema, AssembledRuleContext, Config, type ConnectionFetchRoute, DocumentBlock, IndexedGlossaryRow, IndexedGlossaryRowSchema, IngestedWebDocument, LlmTextRunner, PANEL_ID, PLUGIN_ID, PluginConfig, PostCheckIssue, PostCheckResult, RuleDocFormat, RuleDocFormatSchema, RuleDocRole, RuleDocRoleSchema, RuleDocSection, RuleDocSectionKind, RuleDocSectionKindSchema, RuleDocSectionPreview, RuleDocSectionPreviewSchema, RuleDocSectionSchema, RuleDocStore, RuleDocSummary, RuleDocSummarySchema, RuleDocUploadRequest, RuleDocUploadRequestSchema, RuleDocument, RuleDocumentSchema, RuleStoreBackendKind, STORAGE_DOMAIN, TOOL_NAMES, TRANSLATION_PROVIDER_NAME, TRANSLATION_ROUTE_PATHS, TRANSLATION_SKILL_NAME, TempDocxMetadata, TempDocxStore, ToolName, TranslationResultPayload, TranslationSourceType, apply, contentDispositionSafe, createTranslationRoutes, createTranslationTools, detectTranslationIntent, extractActorEmail, inject, name, registerTranslationPreStepHook, registerTranslationRoutes, registerTranslationSkillProvider, registerTranslationTools, toRuleDocSummary };

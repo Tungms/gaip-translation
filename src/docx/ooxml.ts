@@ -1,7 +1,12 @@
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate'
 import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser'
-import type { EffectiveRules, LlmTextRunner, PostCheckResult } from '../types.ts'
-import { buildTranslationSystemPrompt, createAbortError, postCheckTranslation } from '../engine/index.ts'
+import type { AssembledRuleContext, LlmTextRunner, PostCheckResult } from '../types.ts'
+import {
+  buildTranslationSystemPrompt,
+  createAbortError,
+  extractNotesToVerify,
+  postCheckTranslation,
+} from '../engine/index.ts'
 
 export type DocxErrorCode = 'LEGACY_DOC_UNSUPPORTED' | 'INVALID_DOCX'
 
@@ -32,6 +37,7 @@ export interface TranslateDocxResult {
   sourcePreview: string
   translatedPreview: string
   paragraphCount: number
+  notesToVerify: string[]
   postCheck: PostCheckResult
 }
 
@@ -477,14 +483,66 @@ function buildBatches(
   return batches
 }
 
-function parseJsonStringArray(raw: string, expectedLength: number): string[] | null {
+interface ParsedBatchResponse {
+  translations: string[]
+  notesToVerify: string[]
+}
+
+function normalizeNotesList(rawNotes: unknown): string[] {
+  if (!Array.isArray(rawNotes)) return []
+  const cleaned: string[] = []
+  const seen = new Set<string>()
+  for (const item of rawNotes) {
+    if (typeof item !== 'string') continue
+    const text = item
+      .trim()
+      .replace(/^(?:[-*•–—]+|\d+[.)])\s+/, '')
+      .trim()
+    if (!text || seen.has(text)) continue
+    seen.add(text)
+    cleaned.push(text)
+  }
+  return cleaned
+}
+
+function sanitizeBatchTranslations(
+  rawTranslations: string[],
+  initialNotes: string[],
+): ParsedBatchResponse {
+  const translations: string[] = []
+  const notesToVerify: string[] = []
+  const seenNotes = new Set<string>()
+
+  const pushNote = (note: string): void => {
+    const trimmed = note.trim()
+    if (!trimmed || seenNotes.has(trimmed)) return
+    seenNotes.add(trimmed)
+    notesToVerify.push(trimmed)
+  }
+
+  for (const item of rawTranslations) {
+    const extracted = extractNotesToVerify(item)
+    translations.push(extracted.cleanText)
+    for (const note of extracted.notesToVerify) {
+      pushNote(note)
+    }
+  }
+
+  for (const note of initialNotes) {
+    pushNote(note)
+  }
+
+  return { translations, notesToVerify }
+}
+
+function parseBatchResponse(raw: string, expectedLength: number): ParsedBatchResponse | null {
   let cleaned = raw.trim()
   const fenceMatch = cleaned.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
   if (fenceMatch) {
     cleaned = fenceMatch[1].trim()
   }
 
-  const tryParse = (candidate: string): string[] | null => {
+  const tryParse = (candidate: string): ParsedBatchResponse | null => {
     try {
       const parsed: unknown = JSON.parse(candidate)
       if (
@@ -492,7 +550,17 @@ function parseJsonStringArray(raw: string, expectedLength: number): string[] | n
         parsed.length === expectedLength &&
         parsed.every((item) => typeof item === 'string')
       ) {
-        return parsed
+        return sanitizeBatchTranslations(parsed, [])
+      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const obj = parsed as Record<string, unknown>
+        if (
+          Array.isArray(obj.translations) &&
+          obj.translations.length === expectedLength &&
+          obj.translations.every((item) => typeof item === 'string')
+        ) {
+          return sanitizeBatchTranslations(obj.translations, normalizeNotesList(obj.notesToVerify))
+        }
       }
     } catch {
       // Invalid JSON; fall through to bracket extraction or retry
@@ -503,10 +571,36 @@ function parseJsonStringArray(raw: string, expectedLength: number): string[] | n
   const direct = tryParse(cleaned)
   if (direct) return direct
 
+  const firstBrace = cleaned.indexOf('{')
+  const lastBrace = cleaned.lastIndexOf('}')
   const firstBracket = cleaned.indexOf('[')
   const lastBracket = cleaned.lastIndexOf(']')
-  if (firstBracket !== -1 && lastBracket > firstBracket) {
-    return tryParse(cleaned.slice(firstBracket, lastBracket + 1))
+
+  const candidates: string[] = []
+  const braceSlice =
+    firstBrace !== -1 && lastBrace > firstBrace
+      ? cleaned.slice(firstBrace, lastBrace + 1)
+      : null
+  const bracketSlice =
+    firstBracket !== -1 && lastBracket > firstBracket
+      ? cleaned.slice(firstBracket, lastBracket + 1)
+      : null
+
+  if (braceSlice && bracketSlice) {
+    if (firstBrace < firstBracket) {
+      candidates.push(braceSlice, bracketSlice)
+    } else {
+      candidates.push(bracketSlice, braceSlice)
+    }
+  } else if (braceSlice) {
+    candidates.push(braceSlice)
+  } else if (bracketSlice) {
+    candidates.push(bracketSlice)
+  }
+
+  for (const candidate of candidates) {
+    const parsed = tryParse(candidate)
+    if (parsed) return parsed
   }
 
   return null
@@ -516,9 +610,10 @@ async function translateBatch(
   batch: TranslationBatch,
   systemPrompt: string,
   singleSystemPrompt: string,
+  expectsNotesToVerify: boolean,
   llm: LlmTextRunner,
   signal?: AbortSignal,
-): Promise<string[]> {
+): Promise<ParsedBatchResponse> {
   if (signal?.aborted) {
     throw createAbortError()
   }
@@ -543,14 +638,18 @@ async function translateBatch(
     throw createAbortError()
   }
 
-  const parsedFirst = parseJsonStringArray(rawFirst, batch.items.length)
+  const parsedFirst = parseBatchResponse(rawFirst, batch.items.length)
   if (parsedFirst) return parsedFirst
 
   // Retry once with an explicit length correction reminder
+  const formatReminder = expectsNotesToVerify
+    ? `Output ONLY a valid JSON object { "translations": string[${batch.items.length}], "notesToVerify": string[] } with no extra text.`
+    : `Output ONLY a valid JSON array of length ${batch.items.length} with no extra text.`
+
   const retryPrompt = [
     payload,
     '',
-    `IMPORTANT: Your previous response did not parse as a JSON array of exactly ${batch.items.length} strings. Output ONLY a valid JSON array of length ${batch.items.length} with no extra text.`,
+    `IMPORTANT: Your previous response did not parse as valid JSON with exactly ${batch.items.length} translated strings. ${formatReminder}`,
   ].join('\n')
 
   const rawRetry = await llm.generateText({
@@ -564,11 +663,13 @@ async function translateBatch(
     throw createAbortError()
   }
 
-  const parsedRetry = parseJsonStringArray(rawRetry, batch.items.length)
+  const parsedRetry = parseBatchResponse(rawRetry, batch.items.length)
   if (parsedRetry) return parsedRetry
 
   // Final fallback: translate each paragraph individually so the DOCX never corrupts
-  const results: string[] = []
+  const translations: string[] = []
+  const notesToVerify: string[] = []
+  const seenNotes = new Set<string>()
   for (const item of batch.items) {
     if (signal?.aborted) {
       throw createAbortError()
@@ -582,9 +683,16 @@ async function translateBatch(
       temperature: 0.2,
       signal,
     })
-    results.push(single.trim())
+    const extracted = extractNotesToVerify(single)
+    translations.push(extracted.cleanText)
+    for (const note of extracted.notesToVerify) {
+      if (!seenNotes.has(note)) {
+        seenNotes.add(note)
+        notesToVerify.push(note)
+      }
+    }
   }
-  return results
+  return { translations, notesToVerify }
 }
 
 function truncatePreview(text: string): string {
@@ -599,7 +707,7 @@ function truncatePreview(text: string): string {
  */
 export async function translateDocxBuffer(
   inputBuffer: Uint8Array,
-  rules: EffectiveRules,
+  rules: AssembledRuleContext,
   llm: LlmTextRunner,
   options: TranslateDocxOptions = {},
 ): Promise<TranslateDocxResult> {
@@ -683,6 +791,7 @@ export async function translateDocxBuffer(
       sourcePreview: '',
       translatedPreview: '',
       paragraphCount: 0,
+      notesToVerify: [],
       postCheck: emptyCheck,
     }
   }
@@ -695,6 +804,7 @@ export async function translateDocxBuffer(
   const batchSystemPrompt = buildTranslationSystemPrompt(rules, 'docx_batch')
   const singleSystemPrompt = buildTranslationSystemPrompt(rules, 'text')
   const translatedRawByIndex = new Array<string>(allParagraphs.length)
+  const notesByBatchIndex = new Array<string[]>(batches.length)
 
   const workerCount = Math.min(Math.max(1, concurrency), batches.length)
   let nextBatchIdx = 0
@@ -708,17 +818,19 @@ export async function translateDocxBuffer(
       nextBatchIdx += 1
       const batch = batches[currentIdx]
 
-      const translatedItems = await translateBatch(
+      const batchResult = await translateBatch(
         batch,
         batchSystemPrompt,
         singleSystemPrompt,
+        rules.expectsNotesToVerify,
         llm,
         signal,
       )
 
       for (let i = 0; i < batch.items.length; i += 1) {
-        translatedRawByIndex[batch.startIndex + i] = translatedItems[i]
+        translatedRawByIndex[batch.startIndex + i] = batchResult.translations[i]
       }
+      notesByBatchIndex[currentIdx] = batchResult.notesToVerify
     }
   }
 
@@ -726,6 +838,18 @@ export async function translateDocxBuffer(
 
   if (signal?.aborted) {
     throw createAbortError()
+  }
+
+  const aggregatedNotes: string[] = []
+  const seenNotes = new Set<string>()
+  for (const batchNotes of notesByBatchIndex) {
+    if (!batchNotes) continue
+    for (const note of batchNotes) {
+      if (!seenNotes.has(note)) {
+        seenNotes.add(note)
+        aggregatedNotes.push(note)
+      }
+    }
   }
 
   const sourcePlainParts: string[] = []
@@ -754,6 +878,7 @@ export async function translateDocxBuffer(
     sourcePreview: truncatePreview(fullSourceText),
     translatedPreview: truncatePreview(fullTranslatedText),
     paragraphCount: allParagraphs.length,
+    notesToVerify: aggregatedNotes,
     postCheck,
   }
 }

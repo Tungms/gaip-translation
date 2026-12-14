@@ -1,7 +1,11 @@
 import React, { useState } from 'react'
 import { TOOL_NAMES, type TranslationSourceType } from '../../types.ts'
-import { exportDocx, triggerDocxDownload } from '../api.ts'
-import { extractBlockFallbackText, extractTranslationPayload } from '../format.ts'
+import { exportDocxOnDemand, triggerDocxDownload } from '../api.ts'
+import {
+  extractBlockFallbackText,
+  extractTranslationPayload,
+  formatLangPair,
+} from '../format.ts'
 import { useTranslator } from '../i18n.ts'
 import type { ClientContext, ToolCardBlock, ToolCardProps, TranslatorFn } from '../types.ts'
 import { SpinnerIcon } from './Skeletons.tsx'
@@ -50,7 +54,9 @@ interface ExportOnlyPayload {
   sizeBytes?: number
 }
 
-function extractExportOnlyPayload(block: ToolCardBlock | null | undefined): ExportOnlyPayload | null {
+function extractExportOnlyPayload(
+  block: ToolCardBlock | null | undefined,
+): ExportOnlyPayload | null {
   if (!block || typeof block !== 'object') return null
   const candidates: unknown[] = []
   if (block.meta && typeof block.meta === 'object') {
@@ -93,8 +99,9 @@ export function TranslationToolCard({
   toolName,
   block,
 }: TranslationToolCardProps): React.ReactElement {
-  const { t } = useTranslator(ctx)
+  const { locale, t } = useTranslator(ctx)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(true)
   const [busyDocx, setBusyDocx] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [generatedDocx, setGeneratedDocx] = useState<{
@@ -211,6 +218,10 @@ export function TranslationToolCard({
   // Success result payload
   const activeDownloadId = payload.downloadId || generatedDocx?.downloadId
   const activeFileName = payload.downloadFileName || generatedDocx?.fileName
+  const appliedDocs = Array.isArray(payload.appliedRuleDocs) ? payload.appliedRuleDocs : []
+  const notesToVerify = Array.isArray(payload.notesToVerify)
+    ? payload.notesToVerify.filter((item) => typeof item === 'string' && item.trim().length > 0)
+    : []
 
   const handleDownloadExisting = async () => {
     if (!activeDownloadId) return
@@ -229,7 +240,7 @@ export function TranslationToolCard({
     setBusyDocx(true)
     setActionError(null)
     try {
-      const exported = await exportDocx({
+      const exported = await exportDocxOnDemand({
         title: payload.title,
         contentMarkdown: payload.translatedMarkdown || payload.translatedText,
         targetLang: payload.targetLang,
@@ -256,18 +267,16 @@ export function TranslationToolCard({
         <div className="gaip-tr-card-badges">
           <span className="gaip-tr-badge">{getSourceLabel(payload.sourceType, t)}</span>
           <span className="gaip-tr-badge gaip-tr-badge-accent">
-            {`${payload.targetLangName} (${payload.targetLang})`}
+            {formatLangPair(payload.sourceLang || 'auto', payload.targetLang, locale)}
           </span>
-          {payload.contextName ? (
-            <span className="gaip-tr-badge">{payload.contextName}</span>
+          {payload.mode ? (
+            <span className="gaip-tr-badge gaip-tr-badge-ok">{payload.mode}</span>
           ) : null}
-          {payload.hasRuleSet ? (
-            <span className="gaip-tr-badge gaip-tr-badge-ok">{t('chatCard.rulesApplied')}</span>
-          ) : (
+          {!payload.hasRuleSet && appliedDocs.length === 0 ? (
             <span className="gaip-tr-badge gaip-tr-badge-warn">
               {t('chatCard.noRuleSetBadge')}
             </span>
-          )}
+          ) : null}
           {typeof payload.paragraphCount === 'number' && payload.paragraphCount > 0 ? (
             <span className="gaip-tr-badge">
               {t('chatCard.paragraphsCount', { count: payload.paragraphCount })}
@@ -280,6 +289,24 @@ export function TranslationToolCard({
           </span>
         ) : null}
       </div>
+
+      {/* Applied Rule Documents */}
+      {appliedDocs.length > 0 ? (
+        <div className="gaip-tr-applied-docs" data-gaip-tr-applied-docs="list">
+          <span className="gaip-tr-muted">{`${t('chatCard.appliedDocsLabel')}:`}</span>
+          <div className="gaip-tr-card-badges">
+            {appliedDocs.map((doc) => (
+              <span
+                key={doc.id}
+                className="gaip-tr-badge gaip-tr-badge-ok"
+                title={doc.fileName}
+              >
+                {doc.title}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {payload.notice ? (
         <div className="gaip-tr-banner gaip-tr-banner-info">
@@ -315,6 +342,35 @@ export function TranslationToolCard({
           </ul>
         ) : null}
       </div>
+
+      {/* NOTES TO VERIFY collapsible amber box */}
+      {notesToVerify.length > 0 ? (
+        <div className="gaip-tr-notes-box" data-gaip-tr-notes="verify">
+          <div className="gaip-tr-notes-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong>{t('chatCard.notesToVerifyTitle')}</strong>
+              <span className="gaip-tr-badge gaip-tr-badge-warn">
+                {t('chatCard.notesToVerifyCount', { count: notesToVerify.length })}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="gaip-tr-btn gaip-tr-btn-ghost gaip-tr-btn-sm"
+              aria-expanded={notesOpen}
+              onClick={() => setNotesOpen((open) => !open)}
+            >
+              {notesOpen ? t('chatCard.notesHide') : t('chatCard.notesShow')}
+            </button>
+          </div>
+          {notesOpen ? (
+            <ul className="gaip-tr-notes-list">
+              {notesToVerify.map((note, idx) => (
+                <li key={`verify-note-${idx}`}>{note}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Action bar: DOCX download/export + preview toggle */}
       <div className="gaip-tr-card-actions">

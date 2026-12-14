@@ -1,65 +1,74 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { EffectiveRules, LlmTextRunner } from '../src/types.ts'
+import type { AssembledRuleContext, LlmTextRunner } from '../src/types.ts'
 import {
   buildTranslationSystemPrompt,
   createHostLlmRunner,
+  extractNotesToVerify,
   isAbortError,
   postCheckTranslation,
   translatePlainText,
 } from '../src/engine/index.ts'
 
-const sampleRules: EffectiveRules = {
-  langCode: 'en',
-  displayName: 'English',
-  hasRuleSet: true,
-  contextId: 'pr',
-  contextName: 'Báo chí / PR',
-  styleGuidelines: ['Use formal international hospitality tone.', 'Keep sentences concise.'],
-  formattingRules: ['Use US English spelling.', 'Keep dates in Month DD, YYYY format.'],
-  glossary: [
+const sampleRules: AssembledRuleContext = {
+  sourceLang: 'vi',
+  targetLang: 'en',
+  targetLangName: 'English',
+  requestedMode: 'NEWS',
+  hasRuleDocs: true,
+  appliedDocs: [
     {
-      id: 'g1',
+      id: 'doc-vi-en-core',
+      title: 'Sun Group VI-EN Editorial Rules',
+      fileName: 'sun-group-vi-en.docx',
+      role: 'rule',
+      sourceLang: 'vi',
+      targetLang: 'en',
+      detectedModes: ['NEWS', 'TRAVEL'],
+    },
+  ],
+  systemInstructions: [
+    '# Sun Group VI-EN Editorial Rules',
+    '- Use formal international hospitality tone.',
+    '- Keep brand names verbatim.',
+    '| Source | Target |',
+    '| --- | --- |',
+    '| Sun Group | Sun Group |',
+    '| cáp treo | cable car |',
+  ].join('\n'),
+  matchedTerms: [
+    {
       source: 'Sun Group',
       target: 'Sun Group',
-      keepOriginal: true,
-      caseSensitive: true,
       note: 'Brand name',
+      sectionHeading: 'Brand Glossary',
+      keepOriginal: true,
     },
     {
-      id: 'g2',
       source: 'cáp treo',
       target: 'cable car',
+      sectionHeading: 'Hospitality Glossary',
       keepOriginal: false,
-      caseSensitive: false,
     },
     {
-      id: 'g3',
       source: 'Ba Na Hills',
       target: 'Ba Na Hills',
+      sectionHeading: 'Destinations',
       keepOriginal: true,
-      caseSensitive: false,
     },
   ],
-  doNotUse: [
+  avoidTerms: [
     {
-      id: 'd1',
       term: 'cheap',
       replacement: 'accessible',
-      note: 'Avoid low-value connotation',
+      sectionHeading: 'Sensitive Tone',
     },
     {
-      id: 'd2',
       term: 'giá rẻ',
       replacement: 'ưu đãi',
+      sectionHeading: 'Sensitive Tone',
     },
   ],
-  examples: [
-    {
-      id: 'e1',
-      source: 'Sun Group khánh thành tuyến cáp treo mới.',
-      target: 'Sun Group inaugurates a new cable car line.',
-    },
-  ],
+  expectsNotesToVerify: true,
 }
 
 describe('createHostLlmRunner', () => {
@@ -175,29 +184,99 @@ describe('createHostLlmRunner', () => {
 })
 
 describe('buildTranslationSystemPrompt', () => {
-  it('renders all rule sections and distinguishes keepOriginal vs target in glossary', () => {
+  it('injects systemInstructions verbatim, emphasizes ACTIVE MODE, and adds NOTES TO VERIFY for text mode', () => {
     const prompt = buildTranslationSystemPrompt(sampleRules, 'text')
-    expect(prompt).toContain('English (en)')
-    expect(prompt).toContain('Báo chí / PR')
-    expect(prompt).toContain('Use formal international hospitality tone.')
-    expect(prompt).toContain('Use US English spelling.')
-    expect(prompt).toContain('"Sun Group" => KEEP ORIGINAL VERBATIM')
-    expect(prompt).toContain('"cáp treo" => "cable car"')
-    expect(prompt).toContain('NEVER use "cheap" (use "accessible" instead)')
-    expect(prompt).toContain('Sun Group inaugurates a new cable car line.')
+    expect(prompt).toContain('from vi into English (en)')
+    expect(prompt).toContain('ACTIVE MODE: NEWS')
+    expect(prompt).toContain(sampleRules.systemInstructions)
     expect(prompt).toContain('Output Format (Text Mode)')
+    expect(prompt).toContain('---NOTES TO VERIFY---')
   })
 
-  it('includes strict JSON array and <g id="k"> instructions in docx_batch mode', () => {
-    const prompt = buildTranslationSystemPrompt(sampleRules, 'docx_batch')
+  it('requests JSON object { translations, notesToVerify } and forbids polluting docx paragraphs when expectsNotesToVerify is true', () => {
+    const prompt = buildTranslationSystemPrompt(
+      { ...sampleRules, requestedMode: 'TRAVEL' },
+      'docx_batch',
+    )
+    expect(prompt).toContain('ACTIVE MODE: TRAVEL')
     expect(prompt).toContain('DOCX Batch Mode')
-    expect(prompt).toContain('JSON array of strings')
+    expect(prompt).toContain('{ "translations": ["...", ...], "notesToVerify": ["..."] }')
+    expect(prompt).toContain('NEVER put `NOTES TO VERIFY`')
     expect(prompt).toContain('<g id="1">...</g>')
+  })
+
+  it('omits rule docs section and NOTES TO VERIFY instructions when disabled', () => {
+    const minimalRules: AssembledRuleContext = {
+      sourceLang: 'vi',
+      targetLang: 'en',
+      targetLangName: 'English',
+      hasRuleDocs: false,
+      appliedDocs: [],
+      systemInstructions: 'Should not be injected when hasRuleDocs is false',
+      matchedTerms: [],
+      avoidTerms: [],
+      expectsNotesToVerify: false,
+    }
+
+    const textPrompt = buildTranslationSystemPrompt(minimalRules, 'text')
+    expect(textPrompt).not.toContain('ACTIVE MODE:')
+    expect(textPrompt).not.toContain('Should not be injected')
+    expect(textPrompt).not.toContain('---NOTES TO VERIFY---')
+
+    const batchPrompt = buildTranslationSystemPrompt(minimalRules, 'docx_batch')
+    expect(batchPrompt).toContain('JSON array of strings')
+    expect(batchPrompt).not.toContain('"notesToVerify"')
+  })
+})
+
+describe('extractNotesToVerify', () => {
+  it('separates ---NOTES TO VERIFY--- block, cleans bullets, and deduplicates entries', () => {
+    const raw = [
+      'Sun Group launches a new cable car line.',
+      '',
+      '---NOTES TO VERIFY---',
+      '- Verify official Guinness World Records title.',
+      '* Check proper noun: Hon Thom Paradise Island.',
+      '- Verify official Guinness World Records title.',
+      '-   ',
+      '1. Confirm 2026 visitor figure source.',
+    ].join('\n')
+
+    const { cleanText, notesToVerify } = extractNotesToVerify(raw)
+    expect(cleanText).toBe('Sun Group launches a new cable car line.')
+    expect(notesToVerify).toEqual([
+      'Verify official Guinness World Records title.',
+      'Check proper noun: Hon Thom Paradise Island.',
+      'Confirm 2026 visitor figure source.',
+    ])
+  })
+
+  it('handles trailing NOTES TO VERIFY: heading and outer markdown fences', () => {
+    const raw = [
+      '```markdown',
+      'Sun World Ba Na Hills welcomes international visitors.',
+      '---',
+      '**NOTES TO VERIFY:**',
+      '- Confirm exact elevation figure (1,487m).',
+      '```',
+    ].join('\n')
+
+    const { cleanText, notesToVerify } = extractNotesToVerify(raw)
+    expect(cleanText).toBe('Sun World Ba Na Hills welcomes international visitors.')
+    expect(notesToVerify).toEqual(['Confirm exact elevation figure (1,487m).'])
+  })
+
+  it('returns clean text and empty notes array when no notes block is present', () => {
+    const { cleanText, notesToVerify } = extractNotesToVerify(
+      '  Sun Group introduces a new resort.  ',
+    )
+    expect(cleanText).toBe('Sun Group introduces a new resort.')
+    expect(notesToVerify).toEqual([])
   })
 })
 
 describe('postCheckTranslation & translatePlainText', () => {
-  it('passes when glossary terms are applied, keepOriginal preserved, and no forbidden terms exist', () => {
+  it('passes when glossary terms are applied, keepOriginal preserved, and no avoidTerms exist', () => {
     const result = postCheckTranslation(
       'Sun Group giới thiệu tuyến cáp treo hiện đại.',
       'Sun Group introduces a modern cable car line.',
@@ -210,7 +289,7 @@ describe('postCheckTranslation & translatePlainText', () => {
     expect(result.appliedGlossaryCount).toBe(2)
   })
 
-  it('flags doNotUse terms and missing keepOriginal terms', () => {
+  it('flags avoidTerms with sectionHeading detail and missing keepOriginal terms', () => {
     const result = postCheckTranslation(
       'Sun Group mang đến dịch vụ cáp treo hàng đầu.',
       'Tập đoàn Mặt Trời offers cheap cable car tickets at giá rẻ.',
@@ -225,17 +304,20 @@ describe('postCheckTranslation & translatePlainText', () => {
           term: 'cheap',
           replacement: 'accessible',
           count: 1,
+          detail: expect.stringContaining('Sensitive Tone'),
         }),
         expect.objectContaining({
           kind: 'do_not_use',
           term: 'giá rẻ',
           replacement: 'ưu đãi',
           count: 1,
+          detail: expect.stringContaining('Sensitive Tone'),
         }),
         expect.objectContaining({
           kind: 'keep_original_missing',
           term: 'Sun Group',
           count: 1,
+          detail: expect.stringContaining('Brand Glossary'),
         }),
       ]),
     )
@@ -243,14 +325,14 @@ describe('postCheckTranslation & translatePlainText', () => {
     expect(result.appliedGlossaryCount).toBe(1)
   })
 
-  it('supports CJK forbidden terms and avoids false positives on Latin substrings', () => {
-    const cjkRules: EffectiveRules = {
+  it('supports CJK avoidTerms and avoids false positives on Latin substrings', () => {
+    const cjkRules: AssembledRuleContext = {
       ...sampleRules,
-      doNotUse: [
-        { id: 'c1', term: 'hot', replacement: 'popular' },
-        { id: 'c2', term: '廉价', replacement: '实惠' },
+      avoidTerms: [
+        { term: 'hot', replacement: 'popular', sectionHeading: 'Style' },
+        { term: '廉价', replacement: '实惠', sectionHeading: 'CJK Tone' },
       ],
-      glossary: [],
+      matchedTerms: [],
     }
 
     const clean = postCheckTranslation('Khách sạn', 'The hotel is wonderful.', cjkRules)
@@ -266,9 +348,17 @@ describe('postCheckTranslation & translatePlainText', () => {
     })
   })
 
-  it('translates plain text and returns postCheck via translatePlainText', async () => {
+  it('translates plain text, extracts notesToVerify cleanly, and runs postCheck via translatePlainText', async () => {
     const mockLlm: LlmTextRunner = {
-      generateText: vi.fn(async () => '  Sun Group launches a new cable car.  '),
+      generateText: vi.fn(
+        async () =>
+          [
+            'Sun Group launches a new cable car.',
+            '',
+            '---NOTES TO VERIFY---',
+            '- Verify launch date with PR team.',
+          ].join('\n'),
+      ),
     }
 
     const res = await translatePlainText(
@@ -278,6 +368,7 @@ describe('postCheckTranslation & translatePlainText', () => {
     )
 
     expect(res.translatedText).toBe('Sun Group launches a new cable car.')
+    expect(res.notesToVerify).toEqual(['Verify launch date with PR team.'])
     expect(res.postCheck.passed).toBe(true)
     expect(res.postCheck.appliedGlossaryCount).toBe(2)
   })

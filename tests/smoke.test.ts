@@ -3,16 +3,17 @@ import * as hostPlugin from '../src/index.ts'
 import * as clientPlugin from '../src/client/index.tsx'
 import {
   API_PREFIX,
-  ContextProfileSchema,
-  DoNotUseEntrySchema,
-  GlossaryEntrySchema,
-  LanguageRuleSetSchema,
+  API_ROUTES,
+  IndexedGlossaryRowSchema,
   PANEL_ID,
   PLUGIN_ID,
-  RuleAuditEntrySchema,
+  RuleDocSectionSchema,
+  RuleDocSummarySchema,
+  RuleDocUploadRequestSchema,
+  RuleDocumentSchema,
   STORAGE_DOMAIN,
   TOOL_NAMES,
-  TranslationExampleSchema,
+  toRuleDocSummary,
 } from '../src/types.ts'
 
 describe('Plugin entrypoints smoke tests', () => {
@@ -53,11 +54,20 @@ describe('Plugin entrypoints smoke tests', () => {
     expect(clientPlugin.inject).toEqual(['slots', 'layout', 'locale'])
   })
 
-  it('exposes frozen plugin constants', () => {
+  it('exposes frozen v0.2.0 plugin constants and API routes', () => {
     expect(PLUGIN_ID).toBe('@sungroup/gaip-translation')
     expect(PANEL_ID).toBe('gaip-translation')
     expect(STORAGE_DOMAIN).toMatch(/^[a-z][a-z0-9_]*$/)
     expect(API_PREFIX).toBe('/api/gaip-translation')
+    expect(API_ROUTES).toEqual({
+      RULE_DOCS: '/api/gaip-translation/rule-docs',
+      RULE_DOCS_DETAIL: '/api/gaip-translation/rule-docs-detail',
+      RULE_DOCS_UPLOAD: '/api/gaip-translation/rule-docs-upload',
+      RULE_DOCS_TOGGLE: '/api/gaip-translation/rule-docs-toggle',
+      RULE_DOCS_DELETE: '/api/gaip-translation/rule-docs-delete',
+      EXPORT_DOCX: '/api/gaip-translation/export-docx',
+      DOWNLOAD: '/api/gaip-translation/download',
+    })
     expect(TOOL_NAMES).toEqual({
       GET_RULES: 'translation_get_rules',
       TRANSLATE_TEXT: 'translation_translate_text',
@@ -68,90 +78,65 @@ describe('Plugin entrypoints smoke tests', () => {
   })
 })
 
-describe('Core Zod schemas in src/types.ts', () => {
-  const sampleGlossary = {
-    id: 'g-1',
+describe('Core v0.2.0 Zod schemas in src/types.ts', () => {
+  const sampleSection = {
+    id: 'sec-1-core',
+    heading: 'Core Rules',
+    level: 1,
+    markdown: '# Core Rules\n\nKeep brand names unchanged.',
+    chars: 42,
+    tablesCount: 0,
+    tableRowsCount: 0,
+    kind: 'core' as const,
+  }
+
+  const sampleTerm = {
     source: 'Sun Group',
     target: 'Sun Group',
-    keepOriginal: true,
-    caseSensitive: true,
+    avoid: 'Tập đoàn Mặt Trời',
     note: 'Brand name must remain unchanged',
+    sectionHeading: 'Glossary',
+    keepOriginal: true,
   }
 
-  const sampleDoNotUse = {
-    id: 'd-1',
-    term: 'cheap',
-    replacement: 'accessible',
-    note: 'Avoid negative brand connotation',
-  }
-
-  const sampleExample = {
-    id: 'ex-1',
-    source: 'Tập đoàn Sun Group kiến tạo công trình biểu tượng.',
-    target: 'Sun Group crafts iconic landmarks.',
-    note: 'PR headline tone',
-  }
-
-  const sampleContext = {
-    id: 'pr',
-    name: 'Báo chí / PR',
-    triggerKeywords: ['thông cáo', 'báo chí', 'press release'],
-    extraStyleGuidelines: ['Use formal journalistic tone'],
-    extraFormattingRules: ['Use AP date style'],
-    glossaryOverrides: [sampleGlossary],
-    doNotUseOverrides: [sampleDoNotUse],
-    examples: [sampleExample],
+  const sampleDoc = {
+    id: 'doc-1',
+    title: 'Guide dịch Việt – Anh',
+    fileName: 'guide-vi-en.docx',
+    sourceLang: 'vi',
+    targetLang: 'en',
+    role: 'rule' as const,
+    format: 'docx' as const,
+    enabled: true,
+    rawMarkdown: '# Core Rules\n\nKeep brand names unchanged.',
+    sections: [sampleSection],
+    indexedTerms: [sampleTerm],
+    detectedModes: ['NEWS', 'TRAVEL'],
+    totalChars: 42,
+    sectionsCount: 1,
+    tablesCount: 0,
+    tableRowsCount: 0,
     updatedBy: 'editor@sungroup.com.vn',
     updatedAt: '2026-12-14T09:00:00.000Z',
   }
 
-  it('parses valid GlossaryEntry, DoNotUseEntry, and TranslationExample', () => {
-    expect(GlossaryEntrySchema.parse(sampleGlossary)).toEqual(sampleGlossary)
-    expect(DoNotUseEntrySchema.parse(sampleDoNotUse)).toEqual(sampleDoNotUse)
-    expect(TranslationExampleSchema.parse(sampleExample)).toEqual(sampleExample)
+  it('parses valid RuleDocSection, IndexedGlossaryRow, RuleDocument, and RuleDocSummary', () => {
+    expect(RuleDocSectionSchema.parse(sampleSection)).toEqual(sampleSection)
+    expect(IndexedGlossaryRowSchema.parse(sampleTerm)).toEqual(sampleTerm)
+    expect(RuleDocumentSchema.parse(sampleDoc)).toEqual(sampleDoc)
+
+    const summary = toRuleDocSummary(sampleDoc)
+    expect(RuleDocSummarySchema.parse(summary)).toEqual(summary)
+    expect(summary.termsCount).toBe(1)
+    expect(summary.sectionsPreview).toHaveLength(1)
   })
 
-  it('rejects malformed GlossaryEntry and DoNotUseEntry', () => {
+  it('rejects malformed IndexedGlossaryRow and RuleDocUploadRequest', () => {
     expect(() =>
-      GlossaryEntrySchema.parse({ ...sampleGlossary, source: '   ' }),
+      IndexedGlossaryRowSchema.parse({ ...sampleTerm, source: '   ' }),
     ).toThrow()
     expect(() =>
-      DoNotUseEntrySchema.parse({ ...sampleDoNotUse, term: '' }),
-    ).toThrow()
-  })
-
-  it('parses valid ContextProfile and LanguageRuleSet', () => {
-    expect(ContextProfileSchema.parse(sampleContext)).toEqual(sampleContext)
-
-    const ruleSet = {
-      langCode: 'en',
-      displayName: 'English',
-      enabled: true,
-      styleGuidelines: ['Natural, polished international English'],
-      formattingRules: ['Use DD Month YYYY for dates'],
-      doNotUse: [sampleDoNotUse],
-      glossary: [sampleGlossary],
-      examples: [sampleExample],
-      contexts: [sampleContext],
-      updatedBy: 'admin@sungroup.com.vn',
-      updatedAt: '2026-12-14T09:00:00.000Z',
-    }
-    expect(LanguageRuleSetSchema.parse(ruleSet)).toEqual(ruleSet)
-  })
-
-  it('parses valid RuleAuditEntry and rejects invalid action', () => {
-    const audit = {
-      id: 'audit-1',
-      timestamp: '2026-12-14T09:00:00.000Z',
-      actorEmail: 'editor@sungroup.com.vn',
-      langCode: 'en',
-      contextId: 'pr',
-      action: 'update' as const,
-      summary: 'Updated PR glossary overrides',
-    }
-    expect(RuleAuditEntrySchema.parse(audit)).toEqual(audit)
-    expect(() =>
-      RuleAuditEntrySchema.parse({ ...audit, action: 'unknown' }),
+      RuleDocUploadRequestSchema.parse({ role: 'invalid-role' }),
     ).toThrow()
   })
 })

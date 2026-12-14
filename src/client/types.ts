@@ -1,11 +1,9 @@
 import type {
-  GlossaryImportResult,
-  LanguageRuleSet,
-  RuleAuditEntry,
+  RuleDocSummary,
+  RuleDocument,
   RuleStoreBackendKind,
 } from '../types.ts'
 
-export type DashboardTabId = 'languages' | 'glossary' | 'testAndAudit'
 export type SupportedLocale = 'vi' | 'en'
 
 export interface ClientLayoutService {
@@ -23,7 +21,10 @@ export interface ClientLocaleService {
   language?: string
   getSnapshot?: () => ClientLocaleSnapshot
   subscribe?: (listener: () => void) => () => void
-  register?: (namespace: string, dicts: Record<string, Record<string, string>>) => (() => void) | void
+  register?: (
+    namespace: string,
+    dicts: Record<string, Record<string, string>>,
+  ) => (() => void) | void
   bind?: (namespace: string) => (key: string, params?: Record<string, string | number>) => string
   t?: (key: string, params?: Record<string, string | number>) => string
 }
@@ -71,38 +72,34 @@ export interface ToolCardProps {
   block?: ToolCardBlock | null
 }
 
-export interface RulesListResponse {
+export interface RuleDocsListResponse {
   ok: true
   backend: RuleStoreBackendKind
   actorEmail: string
-  languages: LanguageRuleSet[]
+  docs: RuleDocSummary[]
 }
 
-export interface RulesMutateResponse {
+export interface RuleDocDetailResponse {
   ok: true
-  languages: LanguageRuleSet[]
+  doc: RuleDocument
 }
 
-export interface GlossaryImportErrorItem {
-  line: number
-  message: string
-}
-
-export type GlossaryImportApiResponse =
+export type RuleDocUploadResponse =
   | {
       ok: true
-      stats: GlossaryImportResult
-      languages: LanguageRuleSet[]
+      doc: RuleDocSummary
+      docs: RuleDocSummary[]
     }
   | {
       ok: false
       error: string
-      errors?: GlossaryImportErrorItem[]
+      recoveryHint?: string
+      errorCode?: string
     }
 
-export interface AuditListResponse {
+export interface RuleDocMutateResponse {
   ok: true
-  entries: RuleAuditEntry[]
+  docs: RuleDocSummary[]
 }
 
 export interface ExportDocxResponse {

@@ -1,4 +1,4 @@
-import type { EffectiveRules, PostCheckIssue, PostCheckResult } from '../types.ts'
+import type { AssembledRuleContext, PostCheckIssue, PostCheckResult } from '../types.ts'
 
 const WORD_CHAR_RE = /[\p{L}\p{N}_]/u
 const CJK_CHAR_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
@@ -40,66 +40,83 @@ function countMatches(text: string, term: string, caseSensitive: boolean): numbe
 }
 
 /**
- * Deterministic post-translation compliance check against effective rules.
- * Checks forbidden terms (`doNotUse`) and Glossary / `keepOriginal` preservation.
+ * Deterministic post-translation compliance check against `AssembledRuleContext`.
+ * Checks forbidden terms (`avoidTerms`) and matched glossary / `keepOriginal` preservation.
  */
 export function postCheckTranslation(
   sourceText: string,
   translatedText: string,
-  rules: EffectiveRules,
+  rules: AssembledRuleContext,
 ): PostCheckResult {
   const issues: PostCheckIssue[] = []
   const matchedGlossaryTerms: string[] = []
+  const seenAvoid = new Set<string>()
   const seenMatched = new Set<string>()
   let appliedGlossaryCount = 0
 
-  for (const entry of rules.doNotUse) {
+  for (const entry of rules.avoidTerms) {
     const term = entry.term.trim()
     if (!term) continue
+    const dedupeKey = term.toLowerCase()
+    if (seenAvoid.has(dedupeKey)) continue
+    seenAvoid.add(dedupeKey)
+
     const count = countMatches(translatedText, term, false)
     if (count > 0) {
       const suggestion = entry.replacement?.trim()
+      const sectionNote = entry.sectionHeading ? ` [mục: ${entry.sectionHeading}]` : ''
       issues.push({
         kind: 'do_not_use',
         term,
         ...(suggestion ? { replacement: suggestion } : {}),
         count,
         detail: suggestion
-          ? `Phát hiện từ cấm "${term}" (${count} lần) — gợi ý thay bằng "${suggestion}".`
-          : `Phát hiện từ cấm "${term}" (${count} lần) trong bản dịch.`,
+          ? `Phát hiện từ cần tránh "${term}" (${count} lần) — gợi ý thay bằng "${suggestion}"${sectionNote}.`
+          : `Phát hiện từ cần tránh "${term}" (${count} lần) trong bản dịch${sectionNote}.`,
       })
     }
   }
 
-  for (const entry of rules.glossary) {
+  for (const entry of rules.matchedTerms) {
     const source = entry.source.trim()
+    const target = entry.target.trim()
     if (!source) continue
 
-    const sourceCount = countMatches(sourceText, source, entry.caseSensitive)
-    if (sourceCount === 0) continue
+    const sourceCount = countMatches(sourceText, source, false)
+    const targetInSourceCount =
+      sourceCount === 0 && entry.keepOriginal && target
+        ? countMatches(sourceText, target, false)
+        : 0
+    const matchedInSourceCount = sourceCount > 0 ? sourceCount : targetInSourceCount
+    if (matchedInSourceCount === 0) continue
 
-    const dedupeKey = entry.caseSensitive ? source : source.toLowerCase()
-    if (!seenMatched.has(dedupeKey)) {
-      seenMatched.add(dedupeKey)
-      matchedGlossaryTerms.push(source)
-    }
+    const dedupeKey = source.toLowerCase()
+    if (seenMatched.has(dedupeKey)) continue
+    seenMatched.add(dedupeKey)
+    matchedGlossaryTerms.push(source)
 
     if (entry.keepOriginal) {
-      const keptCount = countMatches(translatedText, source, entry.caseSensitive)
-      if (keptCount === 0) {
+      const expected = target || source
+      const keptExpectedCount = countMatches(translatedText, expected, false)
+      const keptSourceCount =
+        expected.toLowerCase() !== source.toLowerCase()
+          ? countMatches(translatedText, source, false)
+          : keptExpectedCount
+
+      if (keptExpectedCount === 0 && keptSourceCount === 0) {
+        const sectionNote = entry.sectionHeading ? ` [mục: ${entry.sectionHeading}]` : ''
         issues.push({
           kind: 'keep_original_missing',
-          term: source,
-          replacement: source,
-          count: sourceCount,
-          detail: `Thuật ngữ giữ nguyên "${source}" xuất hiện trong văn bản gốc (${sourceCount} lần) nhưng không còn trong bản dịch.`,
+          term: expected,
+          replacement: expected,
+          count: matchedInSourceCount,
+          detail: `Thuật ngữ giữ nguyên "${expected}" xuất hiện trong văn bản gốc (${matchedInSourceCount} lần) nhưng không còn trong bản dịch${sectionNote}.`,
         })
       } else {
         appliedGlossaryCount += 1
       }
     } else {
-      const target = entry.target.trim()
-      if (!target || countMatches(translatedText, target, entry.caseSensitive) > 0) {
+      if (!target || countMatches(translatedText, target, false) > 0) {
         appliedGlossaryCount += 1
       }
     }

@@ -9,6 +9,7 @@ export {
 } from './llm.ts'
 export {
   buildTranslationSystemPrompt,
+  extractNotesToVerify,
   translatePlainText,
   type TranslationPromptMode,
 } from './prompt.ts'
