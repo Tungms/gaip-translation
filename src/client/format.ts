@@ -1,51 +1,112 @@
-import type { PostCheckResult, TranslationResultPayload } from '../types.ts'
+import type {
+  PostCheckResult,
+  RuleDocImportItem,
+  RuleDocFailedItem,
+  RuleDocSkippedItem,
+  RuleDocSummary,
+  TranslationResultPayload,
+} from '../types.ts'
 import type { SupportedLocale, ToolCardBlock } from './types.ts'
 
-export const SOURCE_LANG_OPTIONS = ['auto', 'vi', 'en', 'zh', 'ko', 'ja', 'ru', 'fr'] as const
-export const TARGET_LANG_OPTIONS = ['en', 'vi', 'zh', 'ko', 'ja', 'ru', 'fr'] as const
+export const SOURCE_LANG_OPTIONS = [
+  'auto',
+  'all',
+  'vi',
+  'en',
+  'zh',
+  'zh-hans',
+  'zh-hant',
+  'ko',
+  'ja',
+  'ru',
+  'fr',
+  'th',
+  'hi',
+  'ar',
+] as const
+
+export const TARGET_LANG_OPTIONS = [
+  'all',
+  'en',
+  'vi',
+  'zh',
+  'zh-hans',
+  'zh-hant',
+  'ko',
+  'ja',
+  'ru',
+  'fr',
+  'th',
+  'hi',
+  'ar',
+] as const
 
 const LANG_SHORT_VI: Record<string, string> = {
   auto: 'Tự động',
+  all: 'Dùng chung',
   vi: 'Việt',
   en: 'Anh',
   zh: 'Trung',
+  'zh-hans': 'Trung (Giản thể)',
+  'zh-hant': 'Trung (Phồn thể)',
   ko: 'Hàn',
   ja: 'Nhật',
   ru: 'Nga',
   fr: 'Pháp',
+  th: 'Thái',
+  hi: 'Hindi',
+  ar: 'Ả Rập',
 }
 
 const LANG_SHORT_EN: Record<string, string> = {
   auto: 'Auto',
+  all: 'Universal',
   vi: 'Vietnamese',
   en: 'English',
   zh: 'Chinese',
+  'zh-hans': 'Chinese (Simplified)',
+  'zh-hant': 'Chinese (Traditional)',
   ko: 'Korean',
   ja: 'Japanese',
   ru: 'Russian',
   fr: 'French',
+  th: 'Thai',
+  hi: 'Hindi',
+  ar: 'Arabic',
 }
 
 const LANG_FULL_VI: Record<string, string> = {
   auto: 'Tự động',
+  all: 'Tất cả ngôn ngữ (Dùng chung)',
   vi: 'Tiếng Việt',
   en: 'Tiếng Anh',
   zh: 'Tiếng Trung',
+  'zh-hans': 'Tiếng Trung – Giản thể',
+  'zh-hant': 'Tiếng Trung – Phồn thể',
   ko: 'Tiếng Hàn',
   ja: 'Tiếng Nhật',
   ru: 'Tiếng Nga',
   fr: 'Tiếng Pháp',
+  th: 'Tiếng Thái',
+  hi: 'Tiếng Hindi',
+  ar: 'Tiếng Ả Rập',
 }
 
 const LANG_FULL_EN: Record<string, string> = {
   auto: 'Auto-detect',
+  all: 'All languages (Universal)',
   vi: 'Vietnamese',
   en: 'English',
   zh: 'Chinese',
+  'zh-hans': 'Chinese (Simplified)',
+  'zh-hant': 'Chinese (Traditional)',
   ko: 'Korean',
   ja: 'Japanese',
   ru: 'Russian',
   fr: 'French',
+  th: 'Thai',
+  hi: 'Hindi',
+  ar: 'Arabic',
 }
 
 /** Return the full localized name of a language code (for dropdown selects). */
@@ -62,13 +123,18 @@ export function getLangShortName(code: string, locale: SupportedLocale = 'vi'): 
   return table[key] ?? code.toUpperCase()
 }
 
-/** Format a source → target language pair such as `Việt → Anh` or `Tự động → Nhật`. */
+/** Format a source → target language pair such as `Việt → Anh`, `Việt → Dùng chung`, or `Dùng chung`. */
 export function formatLangPair(
   sourceLang: string,
   targetLang: string,
   locale: SupportedLocale = 'vi',
 ): string {
-  return `${getLangShortName(sourceLang || 'auto', locale)} → ${getLangShortName(targetLang, locale)}`
+  const src = (sourceLang || 'auto').trim().toLowerCase()
+  const tgt = targetLang.trim().toLowerCase()
+  if (tgt === 'all' && (src === 'auto' || src === 'all')) {
+    return getLangShortName('all', locale)
+  }
+  return `${getLangShortName(src, locale)} → ${getLangShortName(tgt, locale)}`
 }
 
 /** Format byte size into a compact human-readable string (`B`, `KB`, `MB`). */
@@ -127,6 +193,14 @@ export function formatDateTimeVi(input: unknown): string {
 }
 
 const LANG_TOKEN_MAP: Record<string, string> = {
+  'zh-hans': 'zh-hans',
+  zh_hans: 'zh-hans',
+  'zh-cn': 'zh-hans',
+  'zh-sg': 'zh-hans',
+  'zh-hant': 'zh-hant',
+  zh_hant: 'zh-hant',
+  'zh-tw': 'zh-hant',
+  'zh-hk': 'zh-hant',
   viet: 'vi',
   vietnam: 'vi',
   vietnamese: 'vi',
@@ -155,16 +229,28 @@ const LANG_TOKEN_MAP: Record<string, string> = {
   phap: 'fr',
   french: 'fr',
   fr: 'fr',
+  thai: 'th',
+  th: 'th',
+  hindi: 'hi',
+  hi: 'hi',
+  arabic: 'ar',
+  arap: 'ar',
+  'a-rap': 'ar',
+  ar: 'ar',
 }
 
 const LANG_TOKEN_PATTERN = Object.keys(LANG_TOKEN_MAP)
   .sort((a, b) => b.length - a.length)
+  .map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
   .join('|')
 
 const LANG_PAIR_REGEX = new RegExp(
   `(?<![a-z0-9])(${LANG_TOKEN_PATTERN})(?:\\s*(?:[-–—_/>→]|to|sang)\\s*|\\s+)(${LANG_TOKEN_PATTERN})(?![a-z0-9])`,
   'i',
 )
+
+const UNIVERSAL_FILENAME_RE =
+  /(?:^|[-_\s.])(?:general[-_\s]?rules|universal[-_\s]?rules|common[-_\s]?rules|all[-_\s]?lang(?:uage)?s?|multilingual|da[-_\s]?ngon[-_\s]?ngu|intl[-_\s]?core|international[-_\s]?(?:glossary|rules|core|guide)|dung[-_\s]?chung)(?:$|[-_\s.])/i
 
 function stripDiacritics(input: string): string {
   return input
@@ -175,14 +261,29 @@ function stripDiacritics(input: string): string {
 
 /**
  * Guess a source/target language pair from an uploaded file name
- * (e.g. `Guide dịch Việt – Anh.docx` -> `{ sourceLang: 'vi', targetLang: 'en' }`).
+ * (e.g. `Guide dịch Việt – Anh.docx` -> `{ sourceLang: 'vi', targetLang: 'en' }`,
+ * `vi-zh-hant-guide.md` -> `{ sourceLang: 'vi', targetLang: 'zh-hant' }`,
+ * `general-rules.md` -> `{ sourceLang: 'auto', targetLang: 'all' }`).
  */
 export function guessLangPairFromFileName(
   name: string,
 ): { sourceLang: string; targetLang: string } | null {
   if (!name || typeof name !== 'string') return null
-  const withoutExt = name.replace(/\.[^.]+$/, '')
+  const baseName = name.replace(/^.*[\\/]/, '')
+  const withoutExt = baseName.replace(/\.[^.]+$/, '')
   const normalized = stripDiacritics(withoutExt).toLowerCase()
+
+  if (UNIVERSAL_FILENAME_RE.test(normalized)) {
+    const prefix = /^(vi|en|zh|ko|ja|ru|fr|th|hi|ar)[-_]/i.exec(normalized)
+    if (prefix) {
+      return { sourceLang: prefix[1].toLowerCase(), targetLang: 'all' }
+    }
+    if (normalized.includes('international-glossary') || normalized.includes('international_glossary')) {
+      return { sourceLang: 'vi', targetLang: 'all' }
+    }
+    return { sourceLang: 'auto', targetLang: 'all' }
+  }
+
   const match = LANG_PAIR_REGEX.exec(normalized)
   if (!match) return null
 
@@ -192,6 +293,101 @@ export function guessLangPairFromFileName(
     return null
   }
   return { sourceLang, targetLang }
+}
+
+export type RuleToolCardPayload =
+  | {
+      ok: boolean
+      action: 'import'
+      imported: RuleDocImportItem[]
+      updated: RuleDocImportItem[]
+      skipped: RuleDocSkippedItem[]
+      failed: RuleDocFailedItem[]
+      warnings?: string[]
+      summary?: string
+      totalDocsInStore?: number
+      errorCode?: string
+      error?: string
+      recoveryHint?: string
+    }
+  | {
+      ok: true
+      action: 'list'
+      totalCount: number
+      enabledCount: number
+      docs: RuleDocSummary[]
+    }
+  | {
+      ok: true
+      action: 'toggle' | 'update'
+      doc: RuleDocSummary
+      totalDocsInStore?: number
+    }
+  | {
+      ok: true
+      action: 'delete'
+      deletedDoc: RuleDocSummary
+      totalDocsInStore?: number
+    }
+  | {
+      ok: false
+      action: 'list' | 'toggle' | 'update' | 'delete'
+      errorCode: string
+      error: string
+      recoveryHint?: string
+    }
+
+function isRuleToolCardPayload(value: unknown): value is RuleToolCardPayload {
+  if (!value || typeof value !== 'object') return false
+  const rec = value as Record<string, unknown>
+  if (typeof rec.ok !== 'boolean' || typeof rec.action !== 'string') return false
+  return ['import', 'list', 'toggle', 'update', 'delete'].includes(rec.action)
+}
+
+function tryParseRuleToolJson(raw: string): RuleToolCardPayload | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (isRuleToolCardPayload(parsed)) return parsed
+  } catch {
+    // Non-JSON text ignored.
+  }
+  return null
+}
+
+/** Extract a structured rule-import or rule-management tool payload from a toolview block. */
+export function extractRuleToolPayload(
+  block: ToolCardBlock | null | undefined,
+): RuleToolCardPayload | null {
+  if (!block || typeof block !== 'object') return null
+  if (block.meta && typeof block.meta === 'object') {
+    if (isRuleToolCardPayload(block.meta)) return block.meta
+    if ('payload' in block.meta && isRuleToolCardPayload(block.meta.payload)) {
+      return block.meta.payload
+    }
+  }
+  if (isRuleToolCardPayload(block.content)) return block.content
+  if (typeof block.content === 'string') {
+    return tryParseRuleToolJson(block.content)
+  }
+  if (Array.isArray(block.content)) {
+    for (const part of block.content) {
+      if (isRuleToolCardPayload(part)) return part
+      if (typeof part === 'string') {
+        const parsed = tryParseRuleToolJson(part)
+        if (parsed) return parsed
+      } else if (
+        part &&
+        typeof part === 'object' &&
+        typeof (part as { text?: unknown }).text === 'string'
+      ) {
+        const parsed = tryParseRuleToolJson((part as { text: string }).text)
+        if (parsed) return parsed
+      }
+    }
+  }
+  return null
 }
 
 function isPostCheckResult(value: unknown): value is PostCheckResult {

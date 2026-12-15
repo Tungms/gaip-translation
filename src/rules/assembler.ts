@@ -17,6 +17,12 @@ export interface AssembleRuleContextOptions {
   maxChars?: number
 }
 
+interface MatchedDocEntry {
+  doc: RuleDocument
+  targetTier: number
+  sourceRank: number
+}
+
 /**
  * Extracts searchable candidate phrases from a glossary term, including
  * the base phrase without parenthetical annotations and the parenthetical text itself.
@@ -54,6 +60,14 @@ function extractSearchCandidates(term: string): string[] {
     }
   }
 
+  // Split "VN - EN" compound titles like "Nụ hôn của Biển cả - Kiss of the Sea"
+  if (withoutParens.includes(' - ')) {
+    for (const part of withoutParens.split(' - ')) {
+      const clean = part.trim()
+      if (clean.length >= 3) candidates.add(clean)
+    }
+  }
+
   return Array.from(candidates)
 }
 
@@ -82,30 +96,158 @@ function matchesPhraseInText(haystackLower: string, phraseLower: string): boolea
   return false
 }
 
+function isWildcardSource(code: string): boolean {
+  return code === 'auto' || code === 'all'
+}
+
+function matchesSourceLang(docSource: string, requestSource: string): boolean {
+  if (isWildcardSource(requestSource) || isWildcardSource(docSource)) {
+    return true
+  }
+  return docSource === requestSource
+}
+
+/**
+ * Computes the specificity tier (1 = exact, 2 = generic/fallback Chinese, 3 = universal `all`)
+ * or returns `null` when the document must NOT apply to `requestTarget`.
+ */
+function getTargetMatchTier(
+  docTarget: string,
+  requestTarget: string,
+  hasGenericZhDoc: boolean,
+): number | null {
+  if (requestTarget === 'all') {
+    return docTarget === 'all' ? 1 : null
+  }
+  if (requestTarget === 'zh-hans') {
+    if (docTarget === 'zh-hans') return 1
+    if (docTarget === 'zh') return 2
+    if (docTarget === 'all') return 3
+    return null
+  }
+  if (requestTarget === 'zh-hant') {
+    if (docTarget === 'zh-hant') return 1
+    if (docTarget === 'zh') return 2
+    if (docTarget === 'all') return 3
+    return null
+  }
+  if (requestTarget === 'zh') {
+    if (docTarget === 'zh') return 1
+    if (!hasGenericZhDoc && docTarget === 'zh-hans') return 2
+    if (docTarget === 'all') return 3
+    return null
+  }
+  if (docTarget === requestTarget) return 1
+  if (docTarget === 'all') return 3
+  return null
+}
+
+function lookupByLang(
+  map: Record<string, string> | undefined,
+  targetLang: string,
+): { value: string; fallbackFromZhHans?: boolean } | null {
+  if (!map) return null
+  const exact = map[targetLang]?.trim()
+  if (exact) return { value: exact }
+
+  if (targetLang === 'zh-hant') {
+    const fromHans = map['zh-hans']?.trim() || map.zh?.trim()
+    if (fromHans) return { value: fromHans, fallbackFromZhHans: true }
+  } else if (targetLang === 'zh-hans') {
+    const fromZh = map.zh?.trim()
+    if (fromZh) return { value: fromZh }
+  } else if (targetLang === 'zh') {
+    const fromHans = map['zh-hans']?.trim()
+    if (fromHans) return { value: fromHans }
+  }
+
+  return null
+}
+
+function resolveGlossaryRowForTarget(
+  row: IndexedGlossaryRow,
+  targetLang: string,
+): IndexedGlossaryRow | null {
+  if (!row.targetsByLang || Object.keys(row.targetsByLang).length === 0) {
+    if (row.targetLang) {
+      const rowLang = normalizeLangCode(row.targetLang)
+      if (targetLang !== 'all' && rowLang !== targetLang && !(targetLang === 'zh' && rowLang === 'zh-hans')) {
+        return null
+      }
+    }
+    return row
+  }
+
+  if (targetLang === 'all') {
+    return row
+  }
+
+  const resolved = lookupByLang(row.targetsByLang, targetLang)
+  if (!resolved) {
+    return null
+  }
+
+  const avoidLookup = lookupByLang(row.avoidByLang, targetLang)
+  const avoid = avoidLookup?.value || row.avoid
+  const noteParts = [
+    row.note?.trim(),
+    resolved.fallbackFromZhHans
+      ? 'Chuyển từ cột ZH-Hans sang chữ Phồn thể (NOTES TO VERIFY)'
+      : undefined,
+  ].filter(Boolean)
+  const note = noteParts.length > 0 ? noteParts.join(' — ') : undefined
+
+  return {
+    source: row.source,
+    target: resolved.value,
+    targetLang,
+    ...(avoid ? { avoid } : {}),
+    ...(note ? { note } : {}),
+    sectionHeading: row.sectionHeading,
+    keepOriginal: row.source.toLowerCase() === resolved.value.toLowerCase(),
+  }
+}
+
 function findMatchedTerms(
-  docs: RuleDocument[],
+  entries: MatchedDocEntry[],
   sourceText: string | undefined,
+  targetLang: string,
 ): IndexedGlossaryRow[] {
   const text = sourceText?.trim()
   if (!text) return []
 
   const haystackLower = text.toLowerCase()
   const matched: IndexedGlossaryRow[] = []
-  const seen = new Set<string>()
+  const seenExact = new Set<string>()
+  // Track the highest-priority tier that already supplied a translation for each source term,
+  // so specific target-language guides override lower-priority universal glossaries cleanly.
+  const bestTierBySource = new Map<string, number>()
 
-  for (const doc of docs) {
-    for (const row of doc.indexedTerms) {
-      const key = `${row.source.toLowerCase()}|${row.target.toLowerCase()}`
-      if (seen.has(key)) continue
+  for (const entry of entries) {
+    for (const rawRow of entry.doc.indexedTerms) {
+      const row = resolveGlossaryRowForTarget(rawRow, targetLang)
+      if (!row) continue
+
+      const sourceKey = row.source.toLowerCase()
+      const existingBestTier = bestTierBySource.get(sourceKey)
+      if (existingBestTier !== undefined && entry.targetTier > existingBestTier) {
+        continue
+      }
+
+      const exactKey = `${sourceKey}|${row.target.toLowerCase()}`
+      if (seenExact.has(exactKey)) continue
 
       const candidates = extractSearchCandidates(row.source)
-      // Also match keepOriginal English terms by their target if different
+      // Also match keepOriginal terms by their target if different
       if (row.keepOriginal && row.target && row.target !== row.source) {
         candidates.push(...extractSearchCandidates(row.target))
       }
 
       if (candidates.some((c) => matchesPhraseInText(haystackLower, c))) {
-        seen.add(key)
+        seenExact.add(exactKey)
+        if (existingBestTier === undefined || entry.targetTier < existingBestTier) {
+          bestTierBySource.set(sourceKey, entry.targetTier)
+        }
         matched.push(row)
       }
     }
@@ -115,13 +257,30 @@ function findMatchedTerms(
 }
 
 function collectAvoidTerms(
-  docs: RuleDocument[],
+  entries: MatchedDocEntry[],
+  targetLang: string,
 ): AssembledRuleContext['avoidTerms'] {
   const avoidTerms: AssembledRuleContext['avoidTerms'] = []
   const seen = new Set<string>()
 
-  for (const doc of docs) {
-    for (const row of doc.indexedTerms) {
+  for (const entry of entries) {
+    for (const row of entry.doc.indexedTerms) {
+      if (row.avoidByLang && Object.keys(row.avoidByLang).length > 0) {
+        const avoidLookup = lookupByLang(row.avoidByLang, targetLang)
+        const avoid = avoidLookup?.value?.trim()
+        if (!avoid) continue
+        const key = avoid.toLowerCase()
+        if (seen.has(key)) continue
+        seen.add(key)
+        const replacement = lookupByLang(row.targetsByLang, targetLang)?.value?.trim()
+        avoidTerms.push({
+          term: avoid,
+          ...(replacement ? { replacement } : {}),
+          sectionHeading: row.sectionHeading,
+        })
+        continue
+      }
+
       const avoid = row.avoid?.trim()
       if (!avoid) continue
       const key = avoid.toLowerCase()
@@ -158,7 +317,9 @@ function formatPriorityGlossaryMarkdown(matchedTerms: IndexedGlossaryRow[]): str
 function formatDocHeader(doc: RuleDocument): string {
   const label =
     doc.role === 'rule' ? 'TÀI LIỆU QUY TẮC' : 'TÀI LIỆU THAM CHIẾU'
-  return `=== ${label}: ${doc.title} (${doc.fileName}) ===`
+  const scopeTag =
+    normalizeLangCode(doc.targetLang) === 'all' ? ' [Dùng chung mọi ngôn ngữ]' : ''
+  return `=== ${label}${scopeTag}: ${doc.title} (${doc.fileName}) ===`
 }
 
 function toAppliedRef(doc: RuleDocument): AppliedRuleDocRef {
@@ -175,10 +336,19 @@ function toAppliedRef(doc: RuleDocument): AppliedRuleDocRef {
 
 /**
  * Assembles the active rule documents for a translation request into a structured
- * `AssembledRuleContext`. Preserves full verbatim Markdown when within `maxChars`;
- * otherwise guarantees 100% verbatim retention of `prompt`, `core`, `sensitive`,
- * and `general` sections from `rule` documents plus all `matchedTerms` matching
- * `sourceText`, then fills remaining budget with additional glossary and reference content.
+ * `AssembledRuleContext`.
+ *
+ * Matching precedence:
+ * 1. `role === 'rule'` precedes `role === 'reference'`.
+ * 2. Within each role, exact target-language docs precede generic Chinese (`zh`)
+ *    and universal (`targetLang === 'all'`) docs so specific language guides override
+ *    general rules cleanly.
+ * 3. `zh-hans` and `zh-hant` are strictly isolated from each other.
+ *
+ * Preserves full verbatim Markdown when within `maxChars`; otherwise guarantees
+ * 100% verbatim retention of `prompt`, `core`, `sensitive`, and `general` sections
+ * from `rule` documents plus all `matchedTerms` matching `sourceText`, then fills
+ * remaining budget with additional glossary and reference content.
  */
 export function assembleRuleContext(
   docs: RuleDocument[],
@@ -190,25 +360,47 @@ export function assembleRuleContext(
   const requestedMode = opts.mode?.trim() ? opts.mode.trim().toUpperCase() : undefined
   const maxChars = Math.max(1000, opts.maxChars ?? DEFAULT_MAX_CONTEXT_CHARS)
 
-  // 1. Filter enabled docs matching targetLang (and sourceLang when both are specific)
-  const matching = docs.filter((doc) => {
-    if (!doc.enabled) return false
-    const docTarget = normalizeLangCode(doc.targetLang)
-    if (docTarget !== targetLang) return false
+  // Check whether any enabled source-matching generic `zh` doc exists (for `zh` fallback logic)
+  const hasGenericZhDoc =
+    targetLang === 'zh' &&
+    docs.some(
+      (doc) =>
+        doc.enabled &&
+        normalizeLangCode(doc.targetLang) === 'zh' &&
+        matchesSourceLang(normalizeLangCode(doc.sourceLang), sourceLang),
+    )
+
+  // 1. Filter enabled docs matching sourceLang & targetLang (including universal `all` & Chinese variants)
+  const matchedEntries: MatchedDocEntry[] = []
+  for (const doc of docs) {
+    if (!doc.enabled) continue
     const docSource = normalizeLangCode(doc.sourceLang)
-    if (sourceLang !== 'auto' && docSource !== 'auto' && docSource !== sourceLang) {
-      return false
+    if (!matchesSourceLang(docSource, sourceLang)) continue
+
+    const docTarget = normalizeLangCode(doc.targetLang)
+    const targetTier = getTargetMatchTier(docTarget, targetLang, hasGenericZhDoc)
+    if (targetTier === null) continue
+
+    const sourceRank =
+      !isWildcardSource(sourceLang) && docSource === sourceLang ? 0 : 1
+    matchedEntries.push({ doc, targetTier, sourceRank })
+  }
+
+  // 2. Sort: role ('rule' before 'reference') -> targetTier (exact before generic/universal) -> sourceRank
+  const sortedEntries = [...matchedEntries].sort((a, b) => {
+    if (a.doc.role !== b.doc.role) {
+      return a.doc.role === 'rule' ? -1 : 1
     }
-    return true
+    if (a.targetTier !== b.targetTier) {
+      return a.targetTier - b.targetTier
+    }
+    if (a.sourceRank !== b.sourceRank) {
+      return a.sourceRank - b.sourceRank
+    }
+    return 0
   })
 
-  // 2. Sort: role === 'rule' before role === 'reference' (stable within each role)
-  const sorted = [...matching].sort((a, b) => {
-    if (a.role === b.role) return 0
-    return a.role === 'rule' ? -1 : 1
-  })
-
-  if (sorted.length === 0) {
+  if (sortedEntries.length === 0) {
     return {
       sourceLang,
       targetLang,
@@ -223,11 +415,12 @@ export function assembleRuleContext(
     }
   }
 
+  const sorted = sortedEntries.map((e) => e.doc)
   const ruleDocs = sorted.filter((d) => d.role === 'rule')
   const refDocs = sorted.filter((d) => d.role === 'reference')
 
-  const matchedTerms = findMatchedTerms(sorted, opts.sourceText)
-  const avoidTerms = collectAvoidTerms(sorted)
+  const matchedTerms = findMatchedTerms(sortedEntries, opts.sourceText, targetLang)
+  const avoidTerms = collectAvoidTerms(sortedEntries, targetLang)
   const expectsNotesToVerify = ruleDocs.some((doc) =>
     /NOTES\s+TO\s+VERIFY/i.test(doc.rawMarkdown),
   )
@@ -240,7 +433,7 @@ export function assembleRuleContext(
   let systemInstructions = ''
 
   if (totalRawChars <= maxChars) {
-    // Verbatim mode: include every applied doc's full rawMarkdown
+    // Verbatim mode: include every applied doc's full rawMarkdown in priority order
     const blocks = sorted.map((doc) => {
       const refNote =
         doc.role === 'reference'
@@ -248,7 +441,12 @@ export function assembleRuleContext(
           : '\n'
       return `${formatDocHeader(doc)}${refNote}${doc.rawMarkdown}`
     })
-    systemInstructions = `${modeHeader}${blocks.join('\n\n')}`.trim()
+    const priorityBlock =
+      matchedTerms.length > 0 &&
+      sorted.some((d) => normalizeLangCode(d.targetLang) === 'all')
+        ? `\n\n${formatPriorityGlossaryMarkdown(matchedTerms)}`
+        : ''
+    systemInstructions = `${modeHeader}${blocks.join('\n\n')}${priorityBlock}`.trim()
   } else {
     // Smart budget mode:
     // Priority 1: 100% verbatim prompt, core, sensitive, general sections of all rule docs
@@ -283,7 +481,7 @@ export function assembleRuleContext(
 
     let assembled = essentialParts.join('\n\n')
 
-    // Priority 3: Fill remaining budget with glossary sections from rule docs
+    // Priority 3: Fill remaining budget with glossary sections from rule docs (specific target before universal)
     for (const { section } of glossarySections) {
       const remaining = maxChars - assembled.length - 2
       if (remaining <= 100) break

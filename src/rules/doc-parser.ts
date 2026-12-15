@@ -10,13 +10,25 @@ import {
   type RuleDocSectionKind,
   type RuleDocument,
 } from '../types.ts'
-import { detectLanguagePairFromText, normalizeLangCode } from './lang.ts'
+import {
+  detectColumnLangCode,
+  detectLanguagePairFromText,
+  detectRuleDocRole,
+  normalizeLangCode,
+} from './lang.ts'
 
 // ---------------------------------------------------------------------------
 // Public Types & Error Class
 // ---------------------------------------------------------------------------
 
-export type RuleDocParseErrorCode = 'LEGACY_DOC_UNSUPPORTED' | 'INVALID_DOCX'
+export type RuleDocParseErrorCode =
+  | 'LEGACY_DOC_UNSUPPORTED'
+  | 'INVALID_DOCX'
+  | 'LEGACY_XLS_UNSUPPORTED'
+  | 'INVALID_XLSX'
+  | 'INVALID_ZIP'
+  | 'ZIP_PATH_TRAVERSAL'
+  | 'ZIP_LIMIT_EXCEEDED'
 
 export class RuleDocParseError extends Error {
   readonly code: RuleDocParseErrorCode
@@ -49,7 +61,7 @@ interface ExtractedTable {
   rows: string[][]
 }
 
-type DocBlock =
+export type DocBlock =
   | { kind: 'heading'; level: number; text: string }
   | { kind: 'paragraph'; text: string }
   | { kind: 'table'; rows: string[][] }
@@ -112,13 +124,14 @@ function slugifyHeading(heading: string, index: number): string {
 
 function deriveTitleFromFileName(fileName: string): string {
   const base = fileName.replace(/^.*[\\/]/, '')
-  const withoutExt = base.replace(/\.(docx|md|markdown|txt)$/i, '').trim()
+  const withoutExt = base.replace(/\.(docx|xlsx|md|markdown|txt)$/i, '').trim()
   return withoutExt || base || 'Untitled Rule Document'
 }
 
 function inferFormatFromFileName(fileName: string): RuleDocFormat {
   const lower = fileName.toLowerCase()
   if (lower.endsWith('.docx')) return 'docx'
+  if (lower.endsWith('.xlsx')) return 'xlsx'
   if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'md'
   return 'txt'
 }
@@ -468,6 +481,7 @@ function classifySectionKind(
   heading: string,
   tablesCount: number,
   tableRowsCount: number,
+  indexedTermsCount = 0,
 ): RuleDocSectionKind {
   const h = foldLower(heading)
 
@@ -486,7 +500,9 @@ function classifySectionKind(
     h.includes('glossary') ||
     h.includes('thuat ngu') ||
     h.includes('ten thuong hieu') ||
-    h.includes('bang tu')
+    h.includes('bang tu') ||
+    h.includes('ten rieng') ||
+    h.includes('trich luc')
   if (isGlossaryHeading) {
     return 'glossary'
   }
@@ -505,12 +521,12 @@ function classifySectionKind(
     return 'sensitive'
   }
 
-  // 4. Implicit glossary by table density (>= 2 tables with >= 12 rows)
+  // 4. Implicit glossary by multi-table density (>= 2 tables with >= 12 rows)
   if (tablesCount >= 2 && tableRowsCount >= 12) {
     return 'glossary'
   }
 
-  // 4. Core
+  // 5. Core
   if (
     h.includes('cach dung') ||
     h.includes('chuan') ||
@@ -524,9 +540,18 @@ function classifySectionKind(
     h.includes('checklist') ||
     h.includes('style') ||
     h.includes('format') ||
-    h.includes('rule')
+    h.includes('rule') ||
+    h.includes('convention') ||
+    h.includes('accuracy') ||
+    h.includes('priority') ||
+    h.includes('self-check')
   ) {
     return 'core'
+  }
+
+  // 6. Implicit single-table regional/multi-column glossary (e.g. "## I. PHÚ QUỐC" with 10+ glossary rows)
+  if (tablesCount >= 1 && tableRowsCount >= 8 && indexedTermsCount >= 6) {
+    return 'glossary'
   }
 
   return 'general'
@@ -582,13 +607,49 @@ function detectModesFromBlocks(blocks: DocBlock[], rawMarkdown: string): string[
   return Array.from(found)
 }
 
+function isEmptyPlaceholderCell(value: string): boolean {
+  const trimmed = value.trim()
+  if (!trimmed) return true
+  return /^(?:—|–|-+|n\/a|none|null)$/i.test(trimmed)
+}
+
+function stripOuterEmphasis(value: string): string {
+  return value
+    .trim()
+    .replace(/^\*\*([\s\S]+)\*\*$/, '$1')
+    .replace(/^\*([\s\S]+)\*$/, '$1')
+    .replace(/^`([\s\S]+)`$/, '$1')
+    .trim()
+}
+
+function parseCellWithInlineAvoid(raw: string): { value: string; avoid?: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { value: '' }
+
+  // Match inline parenthetical prohibition: "东海 *(không dùng 南海)*" or "East Sea (never South China Sea)"
+  const avoidRe =
+    /\s*\*?\(\s*(?:kh[oô]ng\s+d[uù]ng|tr[aá]nh\s+d[uù]ng|c[aấ]m\s+d[iị]ch\s+l[aà]|c[aấ]m\s+d[uù]ng|never(?:\s+use)?|do\s+not\s+use)\s+([^)]+?)\s*\)\*?\s*$/iu
+  const match = trimmed.match(avoidRe)
+  if (match) {
+    const cleanValue = stripOuterEmphasis(trimmed.slice(0, match.index).trim())
+    const avoid = stripOuterEmphasis(match[1].trim())
+    return {
+      value: cleanValue,
+      ...(avoid ? { avoid } : {}),
+    }
+  }
+
+  return { value: stripOuterEmphasis(trimmed) }
+}
+
 function indexTableRows(
   rows: string[][],
   sectionHeading: string,
 ): IndexedGlossaryRow[] {
   if (rows.length < 2) return []
 
-  const header = rows[0].map((c) => foldLower(c))
+  const rawHeader = rows[0]
+  const header = rawHeader.map((c) => foldLower(c))
   const colCount = header.length
   const c0 = header[0] ?? ''
   const c1 = header[1] ?? ''
@@ -612,9 +673,16 @@ function indexTableRows(
   const pushRow = (
     source: string,
     target: string,
-    opts?: { avoid?: string; note?: string; keepOriginal?: boolean },
+    opts?: {
+      avoid?: string
+      note?: string
+      keepOriginal?: boolean
+      targetLang?: string
+      targetsByLang?: Record<string, string>
+      avoidByLang?: Record<string, string>
+    },
   ): void => {
-    const cleanSource = source.trim()
+    const cleanSource = stripOuterEmphasis(source)
     const cleanTarget = target.trim()
     if (!cleanSource) return
     const cleanAvoid = opts?.avoid?.trim() || undefined
@@ -627,11 +695,82 @@ function indexTableRows(
     results.push({
       source: cleanSource,
       target: cleanTarget,
+      ...(opts?.targetLang ? { targetLang: opts.targetLang } : {}),
+      ...(opts?.targetsByLang && Object.keys(opts.targetsByLang).length > 0
+        ? { targetsByLang: opts.targetsByLang }
+        : {}),
       ...(cleanAvoid ? { avoid: cleanAvoid } : {}),
+      ...(opts?.avoidByLang && Object.keys(opts.avoidByLang).length > 0
+        ? { avoidByLang: opts.avoidByLang }
+        : {}),
       ...(cleanNote ? { note: cleanNote } : {}),
       sectionHeading,
       keepOriginal,
     })
+  }
+
+  // Pattern M: Multi-column international glossary table (>= 2 distinct target language columns)
+  // e.g. "Tiếng Việt | Tiếng Nga (RU) | Tiếng Hàn (KO) | Tiếng Trung Giản thể (ZH-Hans) | ..."
+  if (colCount >= 3) {
+    const sourceColLang = detectColumnLangCode(rawHeader[0] ?? '')
+    const detectedLangCols: Array<{ colIdx: number; lang: string }> = []
+    for (let colIdx = 1; colIdx < colCount; colIdx++) {
+      const lang = detectColumnLangCode(rawHeader[colIdx] ?? '')
+      if (lang && lang !== sourceColLang) {
+        detectedLangCols.push({ colIdx, lang })
+      }
+    }
+
+    // If both generic "zh" ("Tiếng Trung") and "zh-hant" ("Tiếng Đài") appear in the same table,
+    // promote the generic "zh" column to "zh-hans" so Simplified & Traditional stay cleanly separated.
+    const hasExplicitZhHant = detectedLangCols.some((c) => c.lang === 'zh-hant')
+    const hasExplicitZhHans = detectedLangCols.some((c) => c.lang === 'zh-hans')
+    const normalizedLangCols = detectedLangCols.map((col) =>
+      col.lang === 'zh' && hasExplicitZhHant && !hasExplicitZhHans
+        ? { ...col, lang: 'zh-hans' }
+        : col,
+    )
+
+    const distinctTargetLangs = new Set(normalizedLangCols.map((c) => c.lang))
+    if (distinctTargetLangs.size >= 2) {
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i]
+        const parsedSource = parseCellWithInlineAvoid(r[0] ?? '')
+        if (!parsedSource.value || isEmptyPlaceholderCell(parsedSource.value)) {
+          continue
+        }
+
+        const targetsByLang: Record<string, string> = {}
+        const avoidByLang: Record<string, string> = {}
+        for (const col of normalizedLangCols) {
+          const rawCell = (r[col.colIdx] ?? '').trim()
+          if (isEmptyPlaceholderCell(rawCell)) continue
+          const parsedCell = parseCellWithInlineAvoid(rawCell)
+          if (parsedCell.value && !isEmptyPlaceholderCell(parsedCell.value)) {
+            if (!targetsByLang[col.lang]) {
+              targetsByLang[col.lang] = parsedCell.value
+            }
+          }
+          if (parsedCell.avoid && !avoidByLang[col.lang]) {
+            avoidByLang[col.lang] = parsedCell.avoid
+          }
+        }
+
+        const targetEntries = Object.entries(targetsByLang)
+        if (targetEntries.length === 0) continue
+
+        const summaryTarget = targetEntries
+          .map(([lang, val]) => `${lang.toUpperCase()}: ${val}`)
+          .join(' | ')
+
+        pushRow(parsedSource.value, summaryTarget, {
+          targetsByLang,
+          ...(Object.keys(avoidByLang).length > 0 ? { avoidByLang } : {}),
+          keepOriginal: false,
+        })
+      }
+      return results
+    }
   }
 
   // Pattern A: Geo/Admin 4-col table ("Điểm đến | Tỉnh/thành | Cách viết NEWS | Cách viết TRAVEL")
@@ -741,7 +880,13 @@ function indexTableRows(
   if (colCount === 2) {
     for (let i = 1; i < rows.length; i++) {
       const r = rows[i]
-      pushRow(r[0] ?? '', r[1] ?? '')
+      const rawTarget = (r[1] ?? '').trim()
+      if (isEmptyPlaceholderCell(rawTarget)) continue
+      const parsedSource = parseCellWithInlineAvoid(r[0] ?? '')
+      const parsedTarget = parseCellWithInlineAvoid(rawTarget)
+      pushRow(parsedSource.value, parsedTarget.value, {
+        avoid: parsedTarget.avoid,
+      })
     }
     return results
   }
@@ -778,7 +923,7 @@ function renderBlockToMarkdown(block: DocBlock): string {
   }
 }
 
-function buildRuleDocumentFromBlocks(
+export function buildRuleDocumentFromBlocks(
   blocks: DocBlock[],
   rawMarkdownOverride: string | null,
   meta: RuleDocParseMeta,
@@ -806,12 +951,20 @@ function buildRuleDocumentFromBlocks(
     resolvedTitle,
     rawMarkdown.slice(0, 1200),
   )
-  const sourceLang = meta.sourceLang
-    ? normalizeLangCode(meta.sourceLang)
+  const explicitSource = meta.sourceLang?.trim()
+  const explicitTarget = meta.targetLang?.trim()
+  const normalizedExplicitTarget = explicitTarget
+    ? normalizeLangCode(explicitTarget)
+    : undefined
+
+  const sourceLang = explicitSource
+    ? normalizeLangCode(explicitSource)
     : detectedPair.sourceLang
-  const targetLang = meta.targetLang
-    ? normalizeLangCode(meta.targetLang)
-    : detectedPair.targetLang
+  const targetLang =
+    normalizedExplicitTarget && normalizedExplicitTarget !== 'auto'
+      ? normalizedExplicitTarget
+      : detectedPair.targetLang
+  const role = meta.role ?? detectRuleDocRole(meta.fileName, resolvedTitle)
 
   interface RawSectionBucket {
     heading: string
@@ -898,10 +1051,18 @@ function buildRuleDocumentFromBlocks(
     totalTablesCount += tablesCount
     totalTableRowsCount += tableRowsCount
 
+    const sectionTerms: IndexedGlossaryRow[] = []
+    for (const table of bucket.tables) {
+      const indexed = indexTableRows(table.rows, bucket.heading)
+      sectionTerms.push(...indexed)
+      allIndexedTerms.push(...indexed)
+    }
+
     const kind = classifySectionKind(
       bucket.heading,
       tablesCount,
       tableRowsCount,
+      sectionTerms.length,
     )
 
     sections.push({
@@ -914,11 +1075,6 @@ function buildRuleDocumentFromBlocks(
       tableRowsCount,
       kind,
     })
-
-    for (const table of bucket.tables) {
-      const indexed = indexTableRows(table.rows, bucket.heading)
-      allIndexedTerms.push(...indexed)
-    }
   }
 
   const indexedTerms = deduplicateTerms(allIndexedTerms)
@@ -930,7 +1086,7 @@ function buildRuleDocumentFromBlocks(
     fileName: meta.fileName.trim() || 'rule-document.md',
     sourceLang,
     targetLang,
-    role: meta.role ?? 'rule',
+    role,
     format: meta.format ?? defaultFormat,
     ...(meta.sourceUrl?.trim() ? { sourceUrl: meta.sourceUrl.trim() } : {}),
     enabled: meta.enabled ?? true,
@@ -1012,10 +1168,12 @@ export function parseTextRuleDocument(
   const normalizedText = text.replace(/\r\n?/g, '\n')
   const blocks = extractBlocksFromMarkdown(normalizedText)
   const inferredFormat = inferFormatFromFileName(meta.fileName)
+  const textFormat =
+    inferredFormat === 'docx' || inferredFormat === 'xlsx' ? 'md' : inferredFormat
   return buildRuleDocumentFromBlocks(
     blocks,
     normalizedText,
     meta,
-    inferredFormat === 'docx' ? 'md' : inferredFormat,
+    textFormat,
   )
 }

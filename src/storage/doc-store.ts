@@ -463,7 +463,9 @@ function applyDocFilter(
       if (
         sourceLang &&
         sourceLang !== 'auto' &&
+        sourceLang !== 'all' &&
         normalizeLangCode(doc.sourceLang) !== 'auto' &&
+        normalizeLangCode(doc.sourceLang) !== 'all' &&
         normalizeLangCode(doc.sourceLang) !== sourceLang
       ) {
         return false

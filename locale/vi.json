@@ -1,41 +1,50 @@
 {
   "meta": {
     "title": "Kho Quy tắc & Dịch thuật Thông minh",
-    "description": "Kéo-thả tài liệu quy tắc dịch (.docx, .md, .txt) hoặc dán link Google Docs công khai để tự động áp dụng khi dịch văn bản, link web và tệp .docx trên GenAI Platform."
+    "description": "Kéo-thả tài liệu quy tắc dịch (.docx, .md, .txt, .xlsx, .zip), chọn thư mục hoặc dán link Google Docs công khai để tự động áp dụng cho mọi ngôn ngữ khi dịch và quản lý ngay trong chat trên GenAI Platform."
   },
   "nav": {
     "title": "Kho quy tắc dịch"
   },
   "header": {
     "title": "Kho quy tắc dịch",
-    "subtitle": "Kéo-thả file quy tắc (.docx, .md, .txt) hoặc dán link Google Docs để tự động áp dụng khi dịch trong mọi cuộc chat trên GenAI Platform."
+    "subtitle": "Kéo-thả nhiều tệp quy tắc (.docx, .md, .txt, .xlsx, .zip), chọn cả thư mục hoặc dán link Google Docs để tự động áp dụng cho mọi ngôn ngữ trong mọi cuộc chat trên GenAI Platform."
   },
   "dropzone": {
-    "title": "Kéo-thả file quy tắc vào đây hoặc bấm để chọn tệp",
-    "hint": "Hỗ trợ .docx, .md, .txt — hệ thống tự động bóc tách các mục, bảng thuật ngữ và chế độ dịch.",
+    "title": "Kéo-thả một hoặc nhiều tệp quy tắc (.docx, .md, .txt, .xlsx, .zip) vào đây",
+    "hint": "Hỗ trợ chọn nhiều tệp, tải gói .zip hoặc chọn cả thư mục — tự động nhận diện ngôn ngữ (Anh, Trung Giản/Phồn, Hàn, Nhật, Nga, Pháp, Thái, Hindi, Ả Rập, Dùng chung) và bảng thuật ngữ.",
     "chooseFile": "Chọn tệp",
+    "chooseFolder": "Chọn thư mục",
     "changeFile": "Đổi tệp",
     "clearFile": "Bỏ chọn",
+    "selectedCount": "Đã chọn {count} tệp",
+    "autoDetectLang": "Tự động nhận diện ngôn ngữ",
+    "autoDetectHint": "Tự động nhận diện từng tệp theo tên tệp và nội dung",
     "sourceLang": "Ngôn ngữ nguồn",
     "targetLang": "Ngôn ngữ đích",
     "roleLabel": "Loại tài liệu",
     "roleRule": "Quy tắc dịch",
     "roleReference": "Tài liệu tham chiếu",
     "uploadBtn": "Nạp vào kho",
+    "uploadBatchBtn": "Nạp {count} tệp vào kho",
     "uploading": "Đang bóc tách & nạp...",
+    "uploadingProgress": "Đang nạp {current}/{total}: {fileName}",
     "gdocsPlaceholder": "Hoặc dán link Google Docs chia sẻ công khai (https://docs.google.com/document/d/...)",
     "gdocsBtn": "Nạp link",
     "gdocsLoading": "Đang tải link...",
-    "unsupportedFile": "Định dạng chưa hỗ trợ. Vui lòng chọn tệp .docx, .md hoặc .txt.",
+    "unsupportedFile": "Định dạng chưa hỗ trợ. Vui lòng chọn tệp .docx, .md, .txt, .xlsx hoặc .zip.",
+    "unsupportedReplaceFile": "Định dạng thay thế chưa hỗ trợ. Vui lòng chọn tệp .docx, .md, .txt hoặc .xlsx.",
     "invalidGdocsUrl": "Vui lòng dán đường dẫn Google Docs hợp lệ.",
     "uploadSuccess": "Đã nạp {title} ({sections} mục · {tables} bảng · {terms} dòng thuật ngữ).",
+    "batchSuccess": "Đã nhập {imported} tài liệu, cập nhật {updated}, bỏ qua {skipped}.",
+    "batchWithErrors": "Đã nhập {imported} tài liệu, cập nhật {updated}, bỏ qua {skipped}, lỗi {failed}.",
     "replaceSuccess": "Đã cập nhật bản mới cho {title} ({sections} mục · {tables} bảng · {terms} dòng thuật ngữ)."
   },
   "list": {
     "title": "Tài liệu trong kho",
     "filterAll": "Tất cả",
     "searchPlaceholder": "Tìm kiếm theo tên tài liệu hoặc tên file...",
-    "emptyStore": "Kho chưa có tài liệu quy tắc nào. Kéo-thả file .docx / .md / .txt hoặc dán link Google Docs ở trên để bắt đầu.",
+    "emptyStore": "Kho chưa có tài liệu quy tắc nào. Kéo-thả tệp (.docx, .md, .txt, .xlsx, .zip), chọn thư mục hoặc dán link Google Docs ở trên để bắt đầu.",
     "emptyFilter": "Không tìm thấy tài liệu nào khớp bộ lọc hiện tại.",
     "roleBadgeRule": "Quy tắc",
     "roleBadgeReference": "Tham chiếu",
@@ -44,6 +53,11 @@
     "statsSummary": "{sections} mục · {tables} bảng · {terms} thuật ngữ · {size}",
     "updatedBy": "Cập nhật {date} bởi {email}",
     "viewContent": "Xem nội dung",
+    "editMeta": "Sửa cặp ngôn ngữ",
+    "saveMeta": "Lưu",
+    "savingMeta": "Đang lưu...",
+    "editTitlePlaceholder": "Tiêu đề tài liệu",
+    "updateSuccess": "Đã cập nhật thông tin tài liệu {title}.",
     "replaceVersion": "Thay bản mới",
     "replacing": "Đang thay...",
     "deleteConfirm": "Xóa?",
@@ -68,11 +82,21 @@
   },
   "chatCard": {
     "title": "Kết quả dịch thuật",
+    "ruleStoreTitle": "Kho quy tắc dịch",
     "preparing": "Đang chuẩn bị yêu cầu dịch...",
     "translatingText": "Đang dịch văn bản theo Kho quy tắc...",
     "translatingUrl": "Đang đọc nội dung link web & dịch theo Kho quy tắc...",
     "translatingDocx": "Đang xử lý tệp .docx & giữ nguyên định dạng...",
     "exportingDocxRunning": "Đang dựng tệp .docx...",
+    "importingRuleRunning": "Đang bóc tách & nạp vào Kho quy tắc dịch...",
+    "managingRulesRunning": "Đang cập nhật Kho quy tắc dịch...",
+    "importSummary": "Đã nạp {imported} · Cập nhật {updated} · Bỏ qua {skipped}",
+    "importFailedCount": "Lỗi {failed}",
+    "manageListSummary": "{total} tài liệu trong kho ({enabled} đang bật)",
+    "manageToggledOn": "Đã bật áp dụng tài liệu quy tắc",
+    "manageToggledOff": "Đã tắt áp dụng tài liệu quy tắc",
+    "manageUpdated": "Đã cập nhật thông tin tài liệu quy tắc",
+    "manageDeleted": "Đã xóa tài liệu khỏi Kho quy tắc dịch",
     "sourceText": "Văn bản",
     "sourceUrl": "Link web",
     "sourceGdocs": "Google Docs",
@@ -96,7 +120,7 @@
     "exportingDocx": "Đang xuất .docx...",
     "previewShow": "Xem nhanh bản dịch",
     "previewHide": "Thu gọn bản dịch",
-    "errorTitle": "Không thể hoàn tất dịch thuật",
+    "errorTitle": "Không thể hoàn tất yêu cầu",
     "recoveryHintTitle": "Hướng dẫn khắc phục"
   },
   "actions": {
@@ -109,6 +133,7 @@
   "errors": {
     "loadFailed": "Không thể tải danh sách tài liệu quy tắc.",
     "uploadFailed": "Không thể nạp tài liệu vào kho.",
+    "updateFailed": "Không thể cập nhật thông tin tài liệu.",
     "toggleFailed": "Không thể cập nhật trạng thái bật/tắt.",
     "deleteFailed": "Không thể xóa tài liệu.",
     "downloadFailed": "Không thể tải tệp .docx.",

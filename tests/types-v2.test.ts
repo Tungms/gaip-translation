@@ -96,12 +96,15 @@ describe('v0.2.0 constants', () => {
       TRANSLATE_URL: 'translation_translate_url',
       TRANSLATE_DOCX: 'translation_translate_docx',
       EXPORT_DOCX: 'translation_export_docx',
+      IMPORT_RULE: 'translation_import_rule',
+      MANAGE_RULES: 'translation_manage_rules',
     })
 
     expect(API_ROUTES).toEqual({
       RULE_DOCS: '/api/gaip-translation/rule-docs',
       RULE_DOCS_DETAIL: '/api/gaip-translation/rule-docs-detail',
       RULE_DOCS_UPLOAD: '/api/gaip-translation/rule-docs-upload',
+      RULE_DOCS_UPDATE: '/api/gaip-translation/rule-docs-update',
       RULE_DOCS_TOGGLE: '/api/gaip-translation/rule-docs-toggle',
       RULE_DOCS_DELETE: '/api/gaip-translation/rule-docs-delete',
       EXPORT_DOCX: '/api/gaip-translation/export-docx',
@@ -118,7 +121,7 @@ describe('v0.2.0 enum schemas', () => {
   })
 
   it('validates RuleDocFormatSchema', () => {
-    for (const format of ['docx', 'md', 'txt', 'gdocs'] as const) {
+    for (const format of ['docx', 'md', 'txt', 'xlsx', 'gdocs'] as const) {
       expect(RuleDocFormatSchema.parse(format)).toBe(format)
     }
     expect(RuleDocFormatSchema.safeParse('pdf').success).toBe(false)

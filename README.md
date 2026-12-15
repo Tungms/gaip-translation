@@ -1,18 +1,22 @@
 # `@sungroup/gaip-translation` — Plugin Dịch thuật theo Quy tắc cho GenAI Platform
 
-Plugin dịch thuật chuyên nghiệp tích hợp trọn bộ cho **GenAI Platform** (chạy đồng nhất trên cả bản Web Cloud Run và Desktop), giúp đội ngũ truyền thông, biên tập và đối ngoại **chỉ cần kéo-thả trực tiếp các tệp tài liệu quy tắc (`.docx`, `.md`, `.txt`) hoặc dán link Google Docs công khai** — hệ thống tự bóc tách toàn bộ mục lục, hàng chục bảng Glossary, chế độ viết (`NEWS`, `TRAVEL`, `PR`, ...) và tự động áp dụng trong mọi cuộc chat.
+Plugin dịch thuật chuyên nghiệp tích hợp trọn bộ cho **GenAI Platform** (chạy đồng nhất trên cả bản Web Cloud Run và Desktop), giúp đội ngũ truyền thông, biên tập và đối ngoại **nạp trực tiếp tài liệu quy tắc (`.docx`, `.md`, `.txt`, `.xlsx`, `.zip`, chọn thư mục hoặc dán link Google Docs công khai) ngay trong khung chat hoặc trên màn hình Kho quy tắc dịch** — tự động nhận diện ngôn ngữ (bao gồm Tiếng Thái, Tiếng Hindi, Tiếng Ả Rập, tách biệt Tiếng Trung Giản thể/Phồn thể và phạm vi Dùng chung `all`), bóc tách bảng thuật ngữ đa cột và áp dụng tự động trong mọi cuộc chat.
 
-## Tính năng nổi bật (v0.2.0)
+## Tính năng nổi bật (v0.3.0)
 
-- **Kho quy tắc dịch 1 màn hình kéo-thả:** Không còn cấu hình form thủ công nhiều tab. Chỉ cần kéo-thả tệp `.docx`, `.md`, `.txt` hoặc dán link Google Docs công khai, chọn cặp ngôn ngữ (vd `Việt → Anh`) và vai trò (**Quy tắc dịch** hoặc **Tài liệu tham chiếu**) là dùng được ngay.
-- **Bóc tách `.docx` chuẩn xác thuần Node.js:** Giữ nguyên cấu trúc tiêu đề, đoạn văn, danh sách và **100% bảng thuật ngữ** (hỗ trợ tài liệu dài có 35+ bảng như Guide dịch Việt – Anh chuẩn VietnamPlus/TTXVN), tự động nhận diện cặp ngôn ngữ, chế độ viết (`NEWS`, `TRAVEL`, ...) và chỉ mục thuật ngữ ưu tiên.
-- **Tự động kích hoạt trong mọi cuộc chat:** Chỉ cần gõ tự nhiên như *"dịch cho tôi đoạn này sang tiếng Anh"*, *"dịch giúp tài liệu đính kèm"*, *"translate this..."* hoặc dùng lệnh tắt `/dich` — trợ lý trên GenAI Platform tự động nạp đúng các tài liệu quy tắc đang bật, tách gọn mục **`NOTES TO VERIFY`** ra hộp riêng và chạy hậu kiểm.
-- **Hỗ trợ đầy đủ 4 loại đầu vào:**
-  1. **Văn bản copy-paste / Markdown** → trả bản dịch sạch kèm `NOTES TO VERIFY`, hậu kiểm và nút **Xuất & Tải `.docx`** theo nhu cầu.
+- **Nạp & quản lý Kho quy tắc trực tiếp trong chat:** Chỉ cần kéo thả tệp `.docx`, `.md`, `.txt`, `.xlsx`, gói `.zip`, gửi đường dẫn thư mục, link Google Docs công khai hoặc dán Markdown vào khung chat và nhắn *"Thêm vào Kho quy tắc dịch"* — trợ lý gọi trực tiếp `translation_import_rule` và `translation_manage_rules` (`list`, `toggle`, `update`, `delete`).
+- **Hỗ trợ đầy đủ ngôn ngữ quốc tế & quy tắc dùng chung (`all`):**
+  - Hỗ trợ `en`, `vi`, `zh`, **`zh-hans`** (Trung – Giản thể), **`zh-hant`** (Trung – Phồn thể), `ko`, `ja`, `ru`, `fr`, **`th`** (Tiếng Thái), **`hi`** (Tiếng Hindi), **`ar`** (Tiếng Ả Rập) và **`all`** (*Tất cả ngôn ngữ / Dùng chung*).
+  - Cách ly nghiêm ngặt `zh-hans` và `zh-hant` (không bao giờ trộn nhầm chữ Giản thể/Phồn thể), đồng thời tự động ghép quy tắc chuyên biệt (ưu tiên cao nhất) cùng quy tắc/bảng thuật ngữ dùng chung `all`.
+- **Hỗ trợ `.xlsx`, `.zip`, kéo-thả nhiều tệp & chọn thư mục:**
+  - Bóc tách trực tiếp bảng tính `.xlsx` đa ngôn ngữ thuần Node.js (không cần thư viện nặng), trích xuất đúng cột thuật ngữ theo từng ngôn ngữ đích.
+  - Tự động giải nén gói `.zip` an toàn (chống path traversal, bỏ qua `__MACOSX`/`.DS_Store`/`SKILL.md`), hỗ trợ chọn nhiều tệp hoặc bấm **Chọn thư mục** ngay trên giao diện **Kho quy tắc dịch** với chế độ **Tự động nhận diện ngôn ngữ**.
+- **Hỗ trợ đầy đủ 4 loại đầu vào dịch thuật:**
+  1. **Văn bản copy-paste / Markdown** → trả bản dịch sạch kèm `NOTES TO VERIFY`, hậu kiểm và nút **Xuất & Tải `.docx`**.
   2. **Đường dẫn web công khai (`http`/`https`)** → tự động bóc tách cấu trúc bài viết (hỗ trợ cả trang SPA) và dịch giữ cấu trúc.
   3. **Google Docs công khai (*Anyone with the link*)** → tự động tải định dạng `.docx`, dịch in-place giữ nguyên bố cục và trả nút **Tải xuống `.docx`**.
-  4. **Tệp Word `.docx` đính kèm trong khung chat** → dịch in-place thuần Node.js giữ nguyên **100% hình ảnh (`<w:drawing>`), bảng biểu, header/footer và kiểu chữ** (in đậm, in nghiêng, màu chữ).
-- **Lưu trữ bền vững đa người dùng:** Đồng bộ trên Firestore (`gaip_translation_rule_docs`) khi chạy Web Cloud Run và tự động dự phòng lưu cục bộ trên Desktop; ghi rõ email người cập nhật trên từng thẻ tài liệu.
+  4. **Tệp Word `.docx` đính kèm trong khung chat** → dịch in-place thuần Node.js giữ nguyên **100% hình ảnh (`<w:drawing>`), bảng biểu, header/footer và kiểu chữ**.
+- **Lưu trữ bền vững đa người dùng:** Đồng bộ trên Firestore (`gaip_translation_rule_docs`) khi chạy Web Cloud Run và tự động dự phòng lưu cục bộ trên Desktop; cho phép sửa tiêu đề, cặp ngôn ngữ và vai trò trực tiếp trên thẻ tài liệu.
 
 ## Cài đặt trên GenAI Platform
 
@@ -28,14 +32,13 @@ Plugin dịch thuật chuyên nghiệp tích hợp trọn bộ cho **GenAI Platf
 
 ## Cách sử dụng nhanh
 
-1. **Nạp tài liệu quy tắc (1 màn hình duy nhất):**
-   - Mở mục **Kho quy tắc dịch** trên thanh điều hướng trái của GenAI Platform.
-   - Kéo thả tệp `.docx` / `.md` / `.txt` (hoặc dán link Google Docs công khai), xác nhận cặp ngôn ngữ + vai trò rồi bấm **Nạp vào kho**.
-   - Bật/tắt nhanh từng tài liệu bằng công tắc ngay trên thẻ, bấm **Xem nội dung** để xem mục lục và toàn bộ bảng Markdown đã bóc, hoặc bấm **Thay tệp** để cập nhật phiên bản mới.
+1. **Nạp tài liệu quy tắc qua Web UI hoặc ngay trong Chat:**
+   - **Trên Web UI:** Mở **Kho quy tắc dịch** → kéo thả nhiều tệp (`.docx`, `.md`, `.txt`, `.xlsx`, `.zip`) hoặc bấm **Chọn thư mục** → giữ bật **Tự động nhận diện ngôn ngữ** → bấm **Nạp vào kho**.
+   - **Ngay trong Chat:** Đính kèm tệp quy tắc hoặc gói `.zip` rồi nhắn *"Nạp các tài liệu này vào Kho quy tắc dịch giúp tôi"*, hoặc nhắn *"Liệt kê các tài liệu trong Kho quy tắc dịch"*, *"Tắt tài liệu..."*.
 2. **Dịch trong bất kỳ cuộc chat nào:**
-   - Copy-paste văn bản: `"Dịch sang tiếng Anh theo chế độ TRAVEL: ..."`
-   - Lệnh tắt: `"/dich sang tiếng Anh: ..."`
+   - Copy-paste văn bản: `"Dịch sang tiếng Thái chế độ TRAVEL: ..."` hoặc `"Dịch sang Tiếng Trung Phồn thể: ..."`
+   - Lệnh tắt: `"/dich sang tiếng Ả Rập: ..."`
    - Kéo thả tệp `.docx` vào khung chat rồi nhắn: `"Dịch tài liệu này sang tiếng Anh"`
-   - Dán link bài báo hoặc link Google Docs công khai: `"Dịch đường dẫn này sang tiếng Việt: https://..."`
+   - Dán link bài báo hoặc link Google Docs công khai: `"Dịch đường dẫn này sang tiếng Hàn: https://..."`
 
-Xem hướng dẫn chi tiết về kiến trúc lắp ghép ngữ cảnh thông minh, `NOTES TO VERIFY` và xử lý sự cố tại [docs/DETAIL.md](./docs/DETAIL.md).
+Xem hướng dẫn chi tiết về cơ chế lắp ghép đa ngôn ngữ, `NOTES TO VERIFY` và xử lý sự cố tại [docs/DETAIL.md](./docs/DETAIL.md).

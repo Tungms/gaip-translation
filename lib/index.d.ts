@@ -15,12 +15,15 @@ declare const TOOL_NAMES: {
   readonly TRANSLATE_URL: "translation_translate_url";
   readonly TRANSLATE_DOCX: "translation_translate_docx";
   readonly EXPORT_DOCX: "translation_export_docx";
+  readonly IMPORT_RULE: "translation_import_rule";
+  readonly MANAGE_RULES: "translation_manage_rules";
 };
 type ToolName = (typeof TOOL_NAMES)[keyof typeof TOOL_NAMES];
 declare const API_ROUTES: {
   readonly RULE_DOCS: "/api/gaip-translation/rule-docs";
   readonly RULE_DOCS_DETAIL: "/api/gaip-translation/rule-docs-detail";
   readonly RULE_DOCS_UPLOAD: "/api/gaip-translation/rule-docs-upload";
+  readonly RULE_DOCS_UPDATE: "/api/gaip-translation/rule-docs-update";
   readonly RULE_DOCS_TOGGLE: "/api/gaip-translation/rule-docs-toggle";
   readonly RULE_DOCS_DELETE: "/api/gaip-translation/rule-docs-delete";
   readonly EXPORT_DOCX: "/api/gaip-translation/export-docx";
@@ -36,6 +39,7 @@ declare const RuleDocFormatSchema: z.ZodEnum<{
   docx: "docx";
   md: "md";
   txt: "txt";
+  xlsx: "xlsx";
   gdocs: "gdocs";
 }>;
 type RuleDocFormat = z.infer<typeof RuleDocFormatSchema>;
@@ -67,7 +71,10 @@ type RuleDocSection = z.infer<typeof RuleDocSectionSchema>;
 declare const IndexedGlossaryRowSchema: z.ZodObject<{
   source: z.ZodString;
   target: z.ZodString;
+  targetLang: z.ZodOptional<z.ZodString>;
+  targetsByLang: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>;
   avoid: z.ZodOptional<z.ZodString>;
+  avoidByLang: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>;
   note: z.ZodOptional<z.ZodString>;
   sectionHeading: z.ZodString;
   keepOriginal: z.ZodBoolean;
@@ -87,6 +94,7 @@ declare const RuleDocumentSchema: z.ZodObject<{
     docx: "docx";
     md: "md";
     txt: "txt";
+    xlsx: "xlsx";
     gdocs: "gdocs";
   }>;
   sourceUrl: z.ZodOptional<z.ZodString>;
@@ -111,7 +119,10 @@ declare const RuleDocumentSchema: z.ZodObject<{
   indexedTerms: z.ZodArray<z.ZodObject<{
     source: z.ZodString;
     target: z.ZodString;
+    targetLang: z.ZodOptional<z.ZodString>;
+    targetsByLang: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>;
     avoid: z.ZodOptional<z.ZodString>;
+    avoidByLang: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>;
     note: z.ZodOptional<z.ZodString>;
     sectionHeading: z.ZodString;
     keepOriginal: z.ZodBoolean;
@@ -155,6 +166,7 @@ declare const RuleDocSummarySchema: z.ZodObject<{
     docx: "docx";
     md: "md";
     txt: "txt";
+    xlsx: "xlsx";
     gdocs: "gdocs";
   }>;
   sourceUrl: z.ZodOptional<z.ZodString>;
@@ -206,12 +218,62 @@ declare const RuleDocUploadRequestSchema: z.ZodObject<{
     rule: "rule";
     reference: "reference";
   }>>;
+  enabled: z.ZodOptional<z.ZodBoolean>;
   replaceId: z.ZodOptional<z.ZodString>;
+  replaceExisting: z.ZodOptional<z.ZodBoolean>;
+  autoDetectLang: z.ZodOptional<z.ZodBoolean>;
+  includeSkillManifest: z.ZodOptional<z.ZodBoolean>;
   contentBase64: z.ZodOptional<z.ZodString>;
   contentText: z.ZodOptional<z.ZodString>;
   googleDocsUrl: z.ZodOptional<z.ZodString>;
 }, z.core.$strip>;
 type RuleDocUploadRequest = z.infer<typeof RuleDocUploadRequestSchema>;
+declare const RuleDocUpdateRequestSchema: z.ZodObject<{
+  id: z.ZodString;
+  title: z.ZodOptional<z.ZodString>;
+  sourceLang: z.ZodOptional<z.ZodString>;
+  targetLang: z.ZodOptional<z.ZodString>;
+  role: z.ZodOptional<z.ZodEnum<{
+    rule: "rule";
+    reference: "reference";
+  }>>;
+  enabled: z.ZodOptional<z.ZodBoolean>;
+}, z.core.$strip>;
+type RuleDocUpdateRequest = z.infer<typeof RuleDocUpdateRequestSchema>;
+interface RuleDocImportItem {
+  status: 'imported' | 'updated';
+  docId: string;
+  title: string;
+  fileName: string;
+  format: RuleDocFormat;
+  sourceLang: string;
+  targetLang: string;
+  role: RuleDocRole;
+  enabled: boolean;
+  sectionsCount: number;
+  tablesCount: number;
+  glossaryCount: number;
+  detectedModes: string[];
+}
+interface RuleDocSkippedItem {
+  fileName: string;
+  reason: string;
+}
+interface RuleDocFailedItem {
+  fileName: string;
+  errorCode: string;
+  error: string;
+  recoveryHint?: string;
+}
+interface RuleDocImportReport {
+  ok: boolean;
+  imported: RuleDocImportItem[];
+  updated: RuleDocImportItem[];
+  skipped: RuleDocSkippedItem[];
+  failed: RuleDocFailedItem[];
+  warnings: string[];
+  totalProcessed: number;
+}
 interface AssembledRuleContext {
   sourceLang: string;
   targetLang: string;
@@ -351,6 +413,7 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 declare const TRANSLATION_SKILL_NAME: "dich";
 declare const TRANSLATION_PROVIDER_NAME: "gaip-translation";
+declare const TRANSLATION_SYSTEM_PROMPT_SECTION: "gaip-translation:guidance";
 interface PreStepMessageLike {
   readonly id?: string;
   readonly role?: string;
@@ -394,6 +457,16 @@ interface SkillsContextLike {
     registerProvider(create: (control: SkillProviderControl) => SkillProvider): () => void;
   };
 }
+interface SystemPromptContextLike {
+  readonly systemPrompt: {
+    section(section: {
+      readonly name: string;
+      readonly order: number;
+      readonly text: string;
+      readonly interpolate?: boolean;
+    }): () => void;
+  };
+}
 interface PreStepContextLike {
   on(event: 'agent/pre-step', listener: (payload: PreStepPayloadLike, next: () => Promise<PreStepDecisionLike>) => Promise<PreStepDecisionLike>): () => void;
 }
@@ -403,14 +476,25 @@ interface PreStepContextLike {
  */
 declare function detectTranslationIntent(text: string): boolean;
 /**
+ * Detects requests to import, list, toggle, update, or remove documents in
+ * Kho quy tắc dịch (Translation Rule Store) via chat.
+ */
+declare function detectRuleStoreIntent(text: string): boolean;
+declare const TRANSLATION_SYSTEM_PROMPT_TEXT: string;
+/**
+ * Registers a concise static prompt section on `ctx.systemPrompt` so the model
+ * always knows it can import and manage translation rules directly via chat tools.
+ */
+declare function registerTranslationSystemPrompt(ctx: SystemPromptContextLike): () => void;
+/**
  * Registers the dynamic `dich` skill provider on `ctx.skills` and automatically
  * invalidates the skill catalog whenever `ruleStore` changes.
  */
 declare function registerTranslationSkillProvider(ctx: SkillsContextLike, ruleStore: RuleDocStore): () => void;
 /**
  * Registers the lightweight `agent/pre-step` waterfall hook that injects a short
- * `<system-reminder>` ONLY when the latest user message expresses translation intent
- * and no `translation_*` tool has run in the current turn yet.
+ * `<system-reminder>` ONLY when the latest user message expresses translation or
+ * rule-store management intent and no `translation_*` tool has run in the current turn yet.
  * Works across all presets (`minimal`, `standard`, `ptc`, `genai`).
  */
 declare function registerTranslationPreStepHook(ctx: PreStepContextLike, ruleStore: RuleDocStore): () => void;
@@ -441,7 +525,7 @@ interface ConnectionContextLike {
     readonly fetch: HostConnectionFetchLike;
   };
 }
-declare const TRANSLATION_ROUTE_PATHS: readonly ["/api/gaip-translation/rule-docs", "/api/gaip-translation/rule-docs-detail", "/api/gaip-translation/rule-docs-upload", "/api/gaip-translation/rule-docs-toggle", "/api/gaip-translation/rule-docs-delete", "/api/gaip-translation/export-docx", "/api/gaip-translation/download"];
+declare const TRANSLATION_ROUTE_PATHS: readonly ["/api/gaip-translation/rule-docs", "/api/gaip-translation/rule-docs-detail", "/api/gaip-translation/rule-docs-upload", "/api/gaip-translation/rule-docs-update", "/api/gaip-translation/rule-docs-toggle", "/api/gaip-translation/rule-docs-delete", "/api/gaip-translation/export-docx", "/api/gaip-translation/download"];
 /**
  * Extracts the authenticated actor email from IAP or OAuth2 proxy headers,
  * falling back to `'local-user'` on Desktop or unauthenticated local setups.
@@ -482,11 +566,11 @@ interface TranslationToolsDeps {
   chromiumPath?: string;
 }
 /**
- * Builds the 5 global Host tool definitions for `@sungroup/gaip-translation` v0.2.0.
+ * Builds the 7 global Host tool definitions for `@sungroup/gaip-translation` v0.3.0.
  */
 declare function createTranslationTools(deps: TranslationToolsDeps): ToolDefinition[];
 /**
- * Registers all 5 global Host tools on `ctx.tools` and returns a composite disposer.
+ * Registers all 7 global Host tools on `ctx.tools` and returns a composite disposer.
  */
 declare function registerTranslationTools(ctx: ToolsContextLike, deps: TranslationToolsDeps): () => void;
 //#endregion
@@ -507,4 +591,4 @@ declare const Config: Schema<PluginConfig>;
  */
 declare function apply(ctx: Context, config?: PluginConfig): Promise<void>;
 //#endregion
-export { API_PREFIX, API_ROUTES, ApiRoute, AppliedRuleDocRef, AppliedRuleDocRefSchema, AssembledRuleContext, Config, type ConnectionFetchRoute, DocumentBlock, IndexedGlossaryRow, IndexedGlossaryRowSchema, IngestedWebDocument, LlmTextRunner, PANEL_ID, PLUGIN_ID, PluginConfig, PostCheckIssue, PostCheckResult, RuleDocFormat, RuleDocFormatSchema, RuleDocRole, RuleDocRoleSchema, RuleDocSection, RuleDocSectionKind, RuleDocSectionKindSchema, RuleDocSectionPreview, RuleDocSectionPreviewSchema, RuleDocSectionSchema, RuleDocStore, RuleDocSummary, RuleDocSummarySchema, RuleDocUploadRequest, RuleDocUploadRequestSchema, RuleDocument, RuleDocumentSchema, RuleStoreBackendKind, STORAGE_DOMAIN, TOOL_NAMES, TRANSLATION_PROVIDER_NAME, TRANSLATION_ROUTE_PATHS, TRANSLATION_SKILL_NAME, TempDocxMetadata, TempDocxStore, ToolName, TranslationResultPayload, TranslationSourceType, apply, buildDownloadUrl, contentDispositionSafe, createTranslationRoutes, createTranslationTools, detectTranslationIntent, extractActorEmail, inject, name, registerTranslationPreStepHook, registerTranslationRoutes, registerTranslationSkillProvider, registerTranslationTools, toRuleDocSummary };
+export { API_PREFIX, API_ROUTES, ApiRoute, AppliedRuleDocRef, AppliedRuleDocRefSchema, AssembledRuleContext, Config, type ConnectionFetchRoute, DocumentBlock, IndexedGlossaryRow, IndexedGlossaryRowSchema, IngestedWebDocument, LlmTextRunner, PANEL_ID, PLUGIN_ID, PluginConfig, PostCheckIssue, PostCheckResult, RuleDocFailedItem, RuleDocFormat, RuleDocFormatSchema, RuleDocImportItem, RuleDocImportReport, RuleDocRole, RuleDocRoleSchema, RuleDocSection, RuleDocSectionKind, RuleDocSectionKindSchema, RuleDocSectionPreview, RuleDocSectionPreviewSchema, RuleDocSectionSchema, RuleDocSkippedItem, RuleDocStore, RuleDocSummary, RuleDocSummarySchema, RuleDocUpdateRequest, RuleDocUpdateRequestSchema, RuleDocUploadRequest, RuleDocUploadRequestSchema, RuleDocument, RuleDocumentSchema, RuleStoreBackendKind, STORAGE_DOMAIN, TOOL_NAMES, TRANSLATION_PROVIDER_NAME, TRANSLATION_ROUTE_PATHS, TRANSLATION_SKILL_NAME, TRANSLATION_SYSTEM_PROMPT_SECTION, TRANSLATION_SYSTEM_PROMPT_TEXT, TempDocxMetadata, TempDocxStore, ToolName, TranslationResultPayload, TranslationSourceType, apply, buildDownloadUrl, contentDispositionSafe, createTranslationRoutes, createTranslationTools, detectRuleStoreIntent, detectTranslationIntent, extractActorEmail, inject, name, registerTranslationPreStepHook, registerTranslationRoutes, registerTranslationSkillProvider, registerTranslationSystemPrompt, registerTranslationTools, toRuleDocSummary };

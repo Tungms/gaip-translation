@@ -1,9 +1,10 @@
-import type { RuleDocUploadRequest } from '../types.ts'
+import type { RuleDocUpdateRequest, RuleDocUploadRequest } from '../types.ts'
 import type {
   ExportDocxResponse,
   RuleDocDetailResponse,
   RuleDocMutateResponse,
   RuleDocsListResponse,
+  RuleDocUpdateResponse,
   RuleDocUploadResponse,
 } from './types.ts'
 
@@ -112,7 +113,7 @@ export async function fetchRuleDocDetail(
   )
 }
 
-/** Upload or replace a rule document from a file (.docx, .md, .txt) or public Google Docs URL. */
+/** Upload or replace a rule document (.docx, .md, .txt, .xlsx, .zip) or public Google Docs URL. */
 export async function uploadRuleDoc(
   payload: RuleDocUploadRequest,
   signal?: AbortSignal,
@@ -122,6 +123,18 @@ export async function uploadRuleDoc(
     body: payload,
     signal,
     allowErrorPayload: true,
+  })
+}
+
+/** Update metadata (title, language pair, role, enabled) of an existing rule document. */
+export async function updateRuleDoc(
+  payload: RuleDocUpdateRequest,
+  signal?: AbortSignal,
+): Promise<RuleDocUpdateResponse> {
+  return requestJson<RuleDocUpdateResponse>('rule-docs-update', {
+    method: 'POST',
+    body: payload,
+    signal,
   })
 }
 

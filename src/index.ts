@@ -5,8 +5,10 @@ import Schema from '@deepseek-ai/schemastery'
 import {
   registerTranslationPreStepHook,
   registerTranslationSkillProvider,
+  registerTranslationSystemPrompt,
   type PreStepContextLike,
   type SkillsContextLike,
+  type SystemPromptContextLike,
 } from './activation/index.ts'
 import {
   registerTranslationRoutes,
@@ -26,11 +28,15 @@ import type { PluginConfig } from './types.ts'
 
 export * from './types.ts'
 export {
+  detectRuleStoreIntent,
   detectTranslationIntent,
   registerTranslationPreStepHook,
   registerTranslationSkillProvider,
+  registerTranslationSystemPrompt,
   TRANSLATION_PROVIDER_NAME,
   TRANSLATION_SKILL_NAME,
+  TRANSLATION_SYSTEM_PROMPT_SECTION,
+  TRANSLATION_SYSTEM_PROMPT_TEXT,
 } from './activation/index.ts'
 export {
   contentDispositionSafe,
@@ -169,6 +175,19 @@ export async function apply(
           skillsAccess as SkillsContextLike,
           ruleStore,
         ),
+      )
+    })
+
+    hostCtx.inject(['systemPrompt'], (promptCtx) => {
+      const promptAccess = promptCtx as unknown as Partial<SystemPromptContextLike>
+      if (
+        !promptAccess.systemPrompt ||
+        typeof promptAccess.systemPrompt.section !== 'function'
+      ) {
+        return
+      }
+      promptCtx.effect(() =>
+        registerTranslationSystemPrompt(promptAccess as SystemPromptContextLike),
       )
     })
   }
