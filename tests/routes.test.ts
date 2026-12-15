@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   contentDispositionSafe,
@@ -430,5 +431,124 @@ describe('Host exact-path API routes v0.2.0 (/api/gaip-translation/*)', () => {
       ),
     )
     expect(missingRes.status).toBe(404)
+  })
+
+  it('supports .xlsx upload, .zip batch upload, zip-slip 400 rejection, and POST /rule-docs-update', async () => {
+    const uploadRoute = routeMap.get(API_ROUTES.RULE_DOCS_UPLOAD)!
+    const updateRoute = routeMap.get(API_ROUTES.RULE_DOCS_UPDATE)!
+
+    // 1. Upload .xlsx
+    const xlsxBytes = zipSync({
+      'xl/workbook.xml': strToU8(
+        `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Glossary" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      ),
+      'xl/_rels/workbook.xml.rels': strToU8(
+        `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+      ),
+      'xl/worksheets/sheet1.xml': strToU8(
+        `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Tiếng Việt</t></is></c><c r="B1" t="inlineStr"><is><t>Tiếng Thái (TH)</t></is></c><c r="C1" t="inlineStr"><is><t>Tiếng Ả Rập (AR)</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Đảo Phú Quốc</t></is></c><c r="B2" t="inlineStr"><is><t>เกาะฟูก๊วก</t></is></c><c r="C2" t="inlineStr"><is><t>جزيرة فو كووك</t></is></c></row></sheetData></worksheet>`,
+      ),
+    })
+
+    const xlsxRes = await uploadRoute.fetch(
+      new Request(`http://localhost${API_ROUTES.RULE_DOCS_UPLOAD}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          fileName: 'international-glossary.xlsx',
+          autoDetectLang: true,
+          contentBase64: Buffer.from(xlsxBytes).toString('base64'),
+        }),
+      }),
+    )
+    expect(xlsxRes.status).toBe(200)
+    const xlsxJson = (await xlsxRes.json()) as {
+      ok: boolean
+      doc: { id: string; format: string; sourceLang: string; targetLang: string; termsCount: number }
+    }
+    expect(xlsxJson.ok).toBe(true)
+    expect(xlsxJson.doc.format).toBe('xlsx')
+    expect(xlsxJson.doc.sourceLang).toBe('vi')
+    expect(xlsxJson.doc.targetLang).toBe('all')
+    expect(xlsxJson.doc.termsCount).toBe(1)
+
+    // 2. Upload .zip package
+    const zipBytes = zipSync({
+      'SKILL.md': strToU8('# Skill'),
+      'references/vi-th-guide.md': strToU8('# Thai Guide\n| Tiếng Việt | Tiếng Thái |\n| --- | --- |\n| Cầu Hôn | สะพานแห่งความรัก |'),
+      'references/vi-zh-hant-guide.md': strToU8('# Traditional Chinese Guide\n| Tiếng Việt | Tiếng Trung Phồn thể |\n| --- | --- |\n| Cầu Hôn | 愛之橋 |'),
+    })
+    const zipRes = await uploadRoute.fetch(
+      new Request(`http://localhost${API_ROUTES.RULE_DOCS_UPLOAD}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          fileName: 'multilang-pack.zip',
+          autoDetectLang: true,
+          contentBase64: Buffer.from(zipBytes).toString('base64'),
+        }),
+      }),
+    )
+    expect(zipRes.status).toBe(200)
+    const zipJson = (await zipRes.json()) as {
+      ok: boolean
+      isBatch: boolean
+      report: { imported: Array<{ fileName: string; targetLang: string }>; skipped: Array<{ fileName: string }> }
+      docs: Array<{ id: string }>
+    }
+    expect(zipJson.ok).toBe(true)
+    expect(zipJson.isBatch).toBe(true)
+    expect(zipJson.report.imported).toHaveLength(2)
+    expect(zipJson.report.skipped).toHaveLength(1)
+    expect(zipJson.docs).toHaveLength(3)
+
+    // 3. Zip-slip traversal rejected with 400
+    const maliciousZip = zipSync({
+      '../escape.md': strToU8('# Evil'),
+    })
+    const evilRes = await uploadRoute.fetch(
+      new Request(`http://localhost${API_ROUTES.RULE_DOCS_UPLOAD}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          fileName: 'evil.zip',
+          contentBase64: Buffer.from(maliciousZip).toString('base64'),
+        }),
+      }),
+    )
+    expect(evilRes.status).toBe(400)
+    const evilJson = (await evilRes.json()) as { ok: boolean; errorCode: string }
+    expect(evilJson.ok).toBe(false)
+    expect(evilJson.errorCode).toBe('ZIP_PATH_TRAVERSAL')
+
+    // 4. POST /rule-docs-update edits metadata cleanly
+    const updateRes = await updateRoute.fetch(
+      new Request(`http://localhost${API_ROUTES.RULE_DOCS_UPDATE}`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-forwarded-email': 'reviewer@sungroup.com.vn',
+        },
+        body: JSON.stringify({
+          id: xlsxJson.doc.id,
+          title: 'Bảng Thuật Ngữ Quốc Tế (Excel)',
+          sourceLang: 'vi',
+          targetLang: 'all',
+          role: 'reference',
+        }),
+      }),
+    )
+    expect(updateRes.status).toBe(200)
+    const updateJson = (await updateRes.json()) as {
+      ok: boolean
+      doc: { title: string; role: string; targetLang: string; updatedBy: string }
+    }
+    expect(updateJson.ok).toBe(true)
+    expect(updateJson.doc).toMatchObject({
+      title: 'Bảng Thuật Ngữ Quốc Tế (Excel)',
+      role: 'reference',
+      targetLang: 'all',
+      updatedBy: 'reviewer@sungroup.com.vn',
+    })
   })
 })

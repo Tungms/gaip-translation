@@ -63,6 +63,7 @@ describe('Plugin entrypoints smoke tests', () => {
       RULE_DOCS: '/api/gaip-translation/rule-docs',
       RULE_DOCS_DETAIL: '/api/gaip-translation/rule-docs-detail',
       RULE_DOCS_UPLOAD: '/api/gaip-translation/rule-docs-upload',
+      RULE_DOCS_UPDATE: '/api/gaip-translation/rule-docs-update',
       RULE_DOCS_TOGGLE: '/api/gaip-translation/rule-docs-toggle',
       RULE_DOCS_DELETE: '/api/gaip-translation/rule-docs-delete',
       EXPORT_DOCX: '/api/gaip-translation/export-docx',
@@ -74,6 +75,8 @@ describe('Plugin entrypoints smoke tests', () => {
       TRANSLATE_URL: 'translation_translate_url',
       TRANSLATE_DOCX: 'translation_translate_docx',
       EXPORT_DOCX: 'translation_export_docx',
+      IMPORT_RULE: 'translation_import_rule',
+      MANAGE_RULES: 'translation_manage_rules',
     })
   })
 })

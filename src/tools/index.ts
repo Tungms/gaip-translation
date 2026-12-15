@@ -17,13 +17,21 @@ import {
   isGoogleDocsUrl,
   type DnsLookupFn,
 } from '../ingest/index.ts'
-import { assembleRuleContext } from '../rules/index.ts'
+import {
+  assembleRuleContext,
+  importFilePathsIntoRuleStore,
+  importGoogleDocsIntoRuleStore,
+  importInlineTextIntoRuleStore,
+  normalizeLangCode,
+} from '../rules/index.ts'
 import {
   buildDownloadUrl,
+  RuleDocumentSchema,
   TOOL_NAMES,
   toRuleDocSummary,
   type LlmTextRunner,
   type PostCheckResult,
+  type RuleDocImportReport,
   type RuleDocStore,
   type TempDocxStore,
   type TranslationResultPayload,
@@ -229,7 +237,7 @@ async function runGoogleDocsDocxFlow(
 }
 
 /**
- * Builds the 5 global Host tool definitions for `@sungroup/gaip-translation` v0.2.0.
+ * Builds the 7 global Host tool definitions for `@sungroup/gaip-translation` v0.3.0.
  */
 export function createTranslationTools(deps: TranslationToolsDeps): ToolDefinition[] {
   const { ruleStore, tempStore, llm } = deps
@@ -239,12 +247,13 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     environment: 'independent',
     isConcurrencySafe: () => true,
     description:
-      'Tra cứu các tài liệu quy tắc dịch đang bật trong Kho quy tắc dịch của GenAI Platform cho cặp ngôn ngữ chỉ định, kèm các chế độ viết đã nhận diện (vd NEWS, TRAVEL) và hướng dẫn hệ thống đã lắp ghép.',
+      'Tra cứu các tài liệu quy tắc dịch đang bật trong Kho quy tắc dịch của GenAI Platform cho cặp ngôn ngữ chỉ định (bao gồm cả tài liệu dùng chung "all" và tách biệt Tiếng Trung Giản thể "zh-hans" / Phồn thể "zh-hant"), kèm chế độ viết đã nhận diện và hướng dẫn hệ thống đã lắp ghép.',
     parameters: {
       targetLang: {
         type: 'string',
         required: true,
-        description: 'Mã hoặc tên ngôn ngữ đích (vd: "en", "vi", "Tiếng Anh", "zh", "ko", "ja").',
+        description:
+          'Mã hoặc tên ngôn ngữ đích (hỗ trợ: "en", "vi", "zh", "zh-hans", "zh-hant", "ko", "ja", "ru", "fr", "th", "hi", "ar", "all" hoặc tên như "Tiếng Thái", "Trung Phồn thể", "Tiếng Ả Rập").',
       },
       sourceLang: {
         type: 'string',
@@ -320,7 +329,8 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
       targetLang: {
         type: 'string',
         required: true,
-        description: 'Mã hoặc tên ngôn ngữ đích (vd: "en", "vi", "ja").',
+        description:
+          'Mã hoặc tên ngôn ngữ đích (hỗ trợ: "en", "vi", "zh", "zh-hans", "zh-hant", "ko", "ja", "ru", "fr", "th", "hi", "ar").',
       },
       sourceLang: {
         type: 'string',
@@ -765,17 +775,419 @@ export function createTranslationTools(deps: TranslationToolsDeps): ToolDefiniti
     },
   })
 
+  const importRuleTool = defineTool({
+    name: TOOL_NAMES.IMPORT_RULE,
+    environment: 'independent',
+    isConcurrencySafe: () => false,
+    description:
+      'Nạp một hoặc nhiều tài liệu quy tắc dịch / bảng thuật ngữ (.docx, .md, .txt, .xlsx), gói .zip, thư mục cục bộ, đường dẫn Google Docs công khai hoặc nội dung Markdown/văn bản dán trực tiếp vào Kho quy tắc dịch của GenAI Platform. Tự động nhận diện cặp ngôn ngữ (kể cả zh-hans, zh-hant, th, hi, ar và "all" dùng chung) và vai trò tài liệu.',
+    parameters: {
+      filePath: {
+        type: 'string',
+        description:
+          'Đường dẫn tuyệt đối trên Host tới tệp đính kèm (.docx, .md, .txt, .xlsx, .zip) hoặc một thư mục chứa tài liệu quy tắc.',
+      },
+      filePaths: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Danh sách nhiều đường dẫn tệp/thư mục trên Host cần nạp cùng lúc vào Kho quy tắc dịch.',
+      },
+      googleDocsUrl: {
+        type: 'string',
+        description:
+          'Đường dẫn Google Docs công khai (Anyone with the link) chứa tài liệu quy tắc dịch.',
+      },
+      content: {
+        type: 'string',
+        description:
+          'Nội dung tài liệu quy tắc dạng Markdown hoặc văn bản thuần người dùng dán trực tiếp trong khung chat.',
+      },
+      fileName: {
+        type: 'string',
+        description:
+          'Tên tệp gợi ý khi nạp từ nội dung dán trực tiếp `content` (tùy chọn, vd: "vi-th-guide.md").',
+      },
+      title: {
+        type: 'string',
+        description: 'Tiêu đề tài liệu quy tắc (tùy chọn; tự nhận diện nếu bỏ trống).',
+      },
+      sourceLang: {
+        type: 'string',
+        description:
+          'Ngôn ngữ nguồn (tùy chọn; bỏ trống để tự động nhận diện, vd: "vi", "en", "auto").',
+      },
+      targetLang: {
+        type: 'string',
+        description:
+          'Ngôn ngữ đích (tùy chọn; bỏ trống hoặc "auto" để tự động nhận diện; hỗ trợ "en", "vi", "zh", "zh-hans", "zh-hant", "ko", "ja", "ru", "fr", "th", "hi", "ar", "all").',
+      },
+      role: {
+        type: 'string',
+        enum: ['rule', 'reference'] as const,
+        description:
+          'Vai trò tài liệu ("rule" = Quy tắc dịch ưu tiên cao, "reference" = Tài liệu tham chiếu giọng văn; tự động nhận diện nếu bỏ trống).',
+      },
+      enabled: {
+        type: 'boolean',
+        description: 'Bật áp dụng tài liệu ngay sau khi nạp (mặc định true).',
+      },
+      replaceExisting: {
+        type: 'boolean',
+        description:
+          'Nếu true (mặc định), tự động cập nhật đè tài liệu đã có cùng tên tệp (fileName) và giữ nguyên các tài liệu khác; đặt false để luôn tạo bản sao mới.',
+      },
+      includeSkillManifest: {
+        type: 'boolean',
+        description:
+          'Nếu true, nạp cả tệp SKILL.md trong gói .zip hoặc thư mục (mặc định false — tự bỏ qua SKILL.md khi gói chứa tài liệu quy tắc khác).',
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      presentationMeta: (_args, value) => value,
+    },
+    async execute(args, exec) {
+      const pathList: string[] = []
+      if (args.filePath?.trim()) {
+        pathList.push(args.filePath.trim())
+      }
+      if (Array.isArray(args.filePaths)) {
+        for (const p of args.filePaths) {
+          const trimmed = p.trim()
+          if (trimmed && !pathList.includes(trimmed)) {
+            pathList.push(trimmed)
+          }
+        }
+      }
+      const gdocsUrl = args.googleDocsUrl?.trim() || ''
+      const inlineContent = args.content ?? ''
+      const hasInlineContent = inlineContent.trim().length > 0
+
+      if (pathList.length === 0 && !gdocsUrl && !hasInlineContent) {
+        return toJsonRecord({
+          ok: false,
+          action: 'import',
+          errorCode: 'MISSING_INPUT',
+          error:
+            'Thiếu nguồn tài liệu: cần cung cấp ít nhất một trong các tham số filePath, filePaths, googleDocsUrl hoặc content.',
+          recoveryHint:
+            'Hãy đính kèm tệp quy tắc (.docx, .md, .txt, .xlsx, .zip), truyền đường dẫn thư mục, dán link Google Docs công khai hoặc dán trực tiếp nội dung Markdown.',
+        })
+      }
+
+      const importOpts = {
+        actorEmail: 'chat-agent',
+        title: args.title?.trim() || undefined,
+        sourceLang: args.sourceLang?.trim() || undefined,
+        targetLang: args.targetLang?.trim() || undefined,
+        role: args.role,
+        enabled: args.enabled,
+        replaceExisting: args.replaceExisting ?? true,
+        includeSkillManifest: args.includeSkillManifest ?? false,
+        signal: exec.signal,
+        fetchImpl: deps.fetchImpl,
+        lookup: deps.lookup,
+      }
+
+      const reports: RuleDocImportReport[] = []
+
+      if (pathList.length > 0) {
+        reports.push(
+          await importFilePathsIntoRuleStore(ruleStore, pathList, importOpts),
+        )
+      }
+      if (gdocsUrl) {
+        reports.push(
+          await importGoogleDocsIntoRuleStore(ruleStore, gdocsUrl, importOpts),
+        )
+      }
+      if (hasInlineContent) {
+        const derivedFileName =
+          args.fileName?.trim() ||
+          (args.title?.trim()
+            ? `${args.title
+                .trim()
+                .normalize('NFD')
+                .replace(/[\u0300-\u036f]/g, '')
+                .replace(/[đĐ]/g, 'd')
+                .replace(/[^a-zA-Z0-9._-]+/g, '-')
+                .replace(/^-+|-+$/g, '')
+                .toLowerCase()
+                .slice(0, 60) || 'chat-rule-document'}.md`
+            : 'chat-rule-document.md')
+        reports.push(
+          await importInlineTextIntoRuleStore(
+            ruleStore,
+            inlineContent,
+            derivedFileName,
+            importOpts,
+          ),
+        )
+      }
+
+      const imported = reports.flatMap((r) => r.imported)
+      const updated = reports.flatMap((r) => r.updated)
+      const skipped = reports.flatMap((r) => r.skipped)
+      const failed = reports.flatMap((r) => r.failed)
+      const warnings = Array.from(new Set(reports.flatMap((r) => r.warnings)))
+      const totalProcessed =
+        imported.length + updated.length + skipped.length + failed.length
+      const ok =
+        imported.length + updated.length > 0 ||
+        (failed.length === 0 && skipped.length > 0)
+      const allDocs = await ruleStore.listSummaries()
+      const firstFailure = failed[0]
+
+      return toJsonRecord({
+        ok,
+        action: 'import',
+        imported,
+        updated,
+        skipped,
+        failed,
+        warnings,
+        totalProcessed,
+        totalDocsInStore: allDocs.length,
+        summary: `Đã nạp mới ${imported.length} tài liệu, cập nhật ${updated.length}, bỏ qua ${skipped.length}, lỗi ${failed.length}. Tổng trong kho: ${allDocs.length} tài liệu.`,
+        ...(!ok && firstFailure
+          ? {
+              errorCode: firstFailure.errorCode,
+              error: firstFailure.error,
+              ...(firstFailure.recoveryHint
+                ? { recoveryHint: firstFailure.recoveryHint }
+                : {}),
+            }
+          : {}),
+      })
+    },
+    presentCall(args) {
+      const target =
+        args.filePath ??
+        (args.filePaths && args.filePaths.length > 0
+          ? `${args.filePaths.length} tệp`
+          : args.googleDocsUrl ?? args.title ?? 'Markdown')
+      return {
+        card: 'generic',
+        title: `Nạp tài liệu vào Kho quy tắc dịch`,
+        kind: 'edit',
+        rawInput: target,
+      }
+    },
+  })
+
+  const manageRulesTool = defineTool({
+    name: TOOL_NAMES.MANAGE_RULES,
+    environment: 'independent',
+    isConcurrencySafe: (args) => args.action === 'list',
+    description:
+      'Quản lý các tài liệu hiện có trong Kho quy tắc dịch của GenAI Platform: liệt kê danh sách (list), bật/tắt áp dụng (toggle), chỉnh sửa tiêu đề / cặp ngôn ngữ / vai trò (update), hoặc xóa tài liệu (delete).',
+    parameters: {
+      action: {
+        type: 'string',
+        enum: ['list', 'toggle', 'update', 'delete'] as const,
+        required: true,
+        description:
+          'Thao tác cần thực hiện: "list" (xem danh sách), "toggle" (bật/tắt), "update" (sửa siêu dữ liệu), hoặc "delete" (xóa).',
+      },
+      docId: {
+        type: 'string',
+        description: 'Mã tài liệu (`id`) trong Kho quy tắc dịch (bắt buộc cho toggle, update, delete).',
+      },
+      enabled: {
+        type: 'boolean',
+        description: 'Trạng thái bật/tắt áp dụng (bắt buộc cho toggle, tùy chọn cho update).',
+      },
+      title: {
+        type: 'string',
+        description: 'Tiêu đề tài liệu mới (dùng cho update).',
+      },
+      sourceLang: {
+        type: 'string',
+        description: 'Mã ngôn ngữ nguồn mới (dùng cho update, vd: "vi", "en", "auto").',
+      },
+      targetLang: {
+        type: 'string',
+        description:
+          'Mã ngôn ngữ đích mới (dùng cho update; hỗ trợ "en", "vi", "zh", "zh-hans", "zh-hant", "ko", "ja", "ru", "fr", "th", "hi", "ar", "all").',
+      },
+      role: {
+        type: 'string',
+        enum: ['rule', 'reference'] as const,
+        description: 'Vai trò tài liệu mới ("rule" hoặc "reference", dùng cho update).',
+      },
+      filterTargetLang: {
+        type: 'string',
+        description: 'Lọc danh sách theo mã ngôn ngữ đích (tùy chọn cho list, vd: "th", "zh-hans", "all").',
+      },
+      enabledOnly: {
+        type: 'boolean',
+        description: 'Nếu true, chỉ liệt kê các tài liệu đang bật (tùy chọn cho list).',
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true, properties: {} },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+      presentationMeta: (_args, value) => value,
+    },
+    async execute(args) {
+      if (args.action === 'list') {
+        const docs = await ruleStore.listDocs({
+          targetLang: args.filterTargetLang?.trim() || undefined,
+          enabledOnly: args.enabledOnly,
+        })
+        const summaries = docs.map(toRuleDocSummary)
+        const enabledCount = summaries.filter((d) => d.enabled).length
+        return toJsonRecord({
+          ok: true,
+          action: 'list',
+          totalCount: summaries.length,
+          enabledCount,
+          docs: summaries,
+        })
+      }
+
+      const docId = args.docId?.trim() ?? ''
+      if (!docId) {
+        return toJsonRecord({
+          ok: false,
+          action: args.action,
+          errorCode: 'MISSING_DOC_ID',
+          error: `Thiếu mã tài liệu (docId) để thực hiện thao tác "${args.action}".`,
+          recoveryHint:
+            'Hãy gọi translation_manage_rules với action="list" trước để lấy danh sách docId hiện có.',
+        })
+      }
+
+      if (args.action === 'toggle') {
+        if (typeof args.enabled !== 'boolean') {
+          return toJsonRecord({
+            ok: false,
+            action: 'toggle',
+            errorCode: 'MISSING_ENABLED_FLAG',
+            error: 'Thiếu tham số boolean `enabled` (true/false) cho thao tác toggle.',
+          })
+        }
+        const updated = await ruleStore.setEnabled(docId, args.enabled, 'chat-agent')
+        if (!updated) {
+          return toJsonRecord({
+            ok: false,
+            action: 'toggle',
+            errorCode: 'RULE_DOC_NOT_FOUND',
+            error: `Không tìm thấy tài liệu quy tắc với mã "${docId}".`,
+          })
+        }
+        const allDocs = await ruleStore.listSummaries()
+        return toJsonRecord({
+          ok: true,
+          action: 'toggle',
+          doc: toRuleDocSummary(updated),
+          totalDocsInStore: allDocs.length,
+        })
+      }
+
+      if (args.action === 'update') {
+        const existing = await ruleStore.getDoc(docId)
+        if (!existing) {
+          return toJsonRecord({
+            ok: false,
+            action: 'update',
+            errorCode: 'RULE_DOC_NOT_FOUND',
+            error: `Không tìm thấy tài liệu quy tắc với mã "${docId}".`,
+          })
+        }
+
+        const nextTitle = args.title?.trim() || existing.title
+        const nextSourceLang = args.sourceLang?.trim()
+          ? normalizeLangCode(args.sourceLang)
+          : existing.sourceLang
+        const nextTargetLang = args.targetLang?.trim()
+          ? normalizeLangCode(args.targetLang)
+          : existing.targetLang
+
+        if (nextTargetLang === 'auto') {
+          return toJsonRecord({
+            ok: false,
+            action: 'update',
+            errorCode: 'INVALID_TARGET_LANG',
+            error:
+              'Ngôn ngữ đích không thể là "auto". Hãy chọn mã ngôn ngữ cụ thể (vd "en", "th", "zh-hans", "zh-hant", "ar") hoặc "all" (dùng chung).',
+          })
+        }
+
+        const nextRole = args.role ?? existing.role
+        const nextEnabled =
+          typeof args.enabled === 'boolean' ? args.enabled : existing.enabled
+
+        const updatedDoc = RuleDocumentSchema.parse({
+          ...existing,
+          title: nextTitle,
+          sourceLang: nextSourceLang,
+          targetLang: nextTargetLang,
+          role: nextRole,
+          enabled: nextEnabled,
+          updatedBy: 'chat-agent',
+          updatedAt: new Date().toISOString(),
+        })
+        const saved = await ruleStore.upsertDoc(updatedDoc)
+        const allDocs = await ruleStore.listSummaries()
+        return toJsonRecord({
+          ok: true,
+          action: 'update',
+          doc: toRuleDocSummary(saved),
+          totalDocsInStore: allDocs.length,
+        })
+      }
+
+      // action === 'delete'
+      const existing = await ruleStore.getDoc(docId)
+      if (!existing) {
+        return toJsonRecord({
+          ok: false,
+          action: 'delete',
+          errorCode: 'RULE_DOC_NOT_FOUND',
+          error: `Không tìm thấy tài liệu quy tắc với mã "${docId}".`,
+        })
+      }
+      await ruleStore.deleteDoc(docId)
+      const allDocs = await ruleStore.listSummaries()
+      return toJsonRecord({
+        ok: true,
+        action: 'delete',
+        deletedDoc: toRuleDocSummary(existing),
+        totalDocsInStore: allDocs.length,
+      })
+    },
+    presentCall(args) {
+      const actionLabel: Record<string, string> = {
+        list: 'Xem danh sách Kho quy tắc dịch',
+        toggle: 'Bật/tắt tài liệu quy tắc dịch',
+        update: 'Cập nhật tài liệu quy tắc dịch',
+        delete: 'Xóa tài liệu quy tắc dịch',
+      }
+      return {
+        card: 'generic',
+        title: actionLabel[args.action] ?? 'Quản lý Kho quy tắc dịch',
+        kind: args.action === 'list' ? 'read' : 'edit',
+        rawInput: args.docId ?? args.filterTargetLang ?? args.action,
+      }
+    },
+  })
+
   return [
     getRulesTool,
     translateTextTool,
     translateUrlTool,
     translateDocxTool,
     exportDocxTool,
+    importRuleTool,
+    manageRulesTool,
   ]
 }
 
 /**
- * Registers all 5 global Host tools on `ctx.tools` and returns a composite disposer.
+ * Registers all 7 global Host tools on `ctx.tools` and returns a composite disposer.
  */
 export function registerTranslationTools(
   ctx: ToolsContextLike,

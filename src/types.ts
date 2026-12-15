@@ -15,6 +15,8 @@ export const TOOL_NAMES = {
   TRANSLATE_URL: 'translation_translate_url',
   TRANSLATE_DOCX: 'translation_translate_docx',
   EXPORT_DOCX: 'translation_export_docx',
+  IMPORT_RULE: 'translation_import_rule',
+  MANAGE_RULES: 'translation_manage_rules',
 } as const
 
 export type ToolName = (typeof TOOL_NAMES)[keyof typeof TOOL_NAMES]
@@ -23,6 +25,7 @@ export const API_ROUTES = {
   RULE_DOCS: '/api/gaip-translation/rule-docs',
   RULE_DOCS_DETAIL: '/api/gaip-translation/rule-docs-detail',
   RULE_DOCS_UPLOAD: '/api/gaip-translation/rule-docs-upload',
+  RULE_DOCS_UPDATE: '/api/gaip-translation/rule-docs-update',
   RULE_DOCS_TOGGLE: '/api/gaip-translation/rule-docs-toggle',
   RULE_DOCS_DELETE: '/api/gaip-translation/rule-docs-delete',
   EXPORT_DOCX: '/api/gaip-translation/export-docx',
@@ -38,7 +41,7 @@ export type ApiRoute = (typeof API_ROUTES)[keyof typeof API_ROUTES]
 export const RuleDocRoleSchema = z.enum(['rule', 'reference'])
 export type RuleDocRole = z.infer<typeof RuleDocRoleSchema>
 
-export const RuleDocFormatSchema = z.enum(['docx', 'md', 'txt', 'gdocs'])
+export const RuleDocFormatSchema = z.enum(['docx', 'md', 'txt', 'xlsx', 'gdocs'])
 export type RuleDocFormat = z.infer<typeof RuleDocFormatSchema>
 
 export const RuleDocSectionKindSchema = z.enum([
@@ -65,7 +68,10 @@ export type RuleDocSection = z.infer<typeof RuleDocSectionSchema>
 export const IndexedGlossaryRowSchema = z.object({
   source: z.string().trim().min(1),
   target: z.string(),
+  targetLang: z.string().trim().min(1).max(16).optional(),
+  targetsByLang: z.record(z.string(), z.string()).optional(),
   avoid: z.string().optional(),
+  avoidByLang: z.record(z.string(), z.string()).optional(),
   note: z.string().optional(),
   sectionHeading: z.string().trim().min(1),
   keepOriginal: z.boolean(),
@@ -145,12 +151,64 @@ export const RuleDocUploadRequestSchema = z.object({
   sourceLang: z.string().trim().min(1).max(16).optional(),
   targetLang: z.string().trim().min(1).max(16).optional(),
   role: RuleDocRoleSchema.optional(),
+  enabled: z.boolean().optional(),
   replaceId: z.string().trim().min(1).optional(),
+  replaceExisting: z.boolean().optional(),
+  autoDetectLang: z.boolean().optional(),
+  includeSkillManifest: z.boolean().optional(),
   contentBase64: z.string().min(1).optional(),
   contentText: z.string().optional(),
   googleDocsUrl: z.string().trim().min(1).optional(),
 })
 export type RuleDocUploadRequest = z.infer<typeof RuleDocUploadRequestSchema>
+
+export const RuleDocUpdateRequestSchema = z.object({
+  id: z.string().trim().min(1, 'Thiếu mã tài liệu cần cập nhật.'),
+  title: z.string().trim().min(1).optional(),
+  sourceLang: z.string().trim().min(1).max(16).optional(),
+  targetLang: z.string().trim().min(1).max(16).optional(),
+  role: RuleDocRoleSchema.optional(),
+  enabled: z.boolean().optional(),
+})
+export type RuleDocUpdateRequest = z.infer<typeof RuleDocUpdateRequestSchema>
+
+export interface RuleDocImportItem {
+  status: 'imported' | 'updated'
+  docId: string
+  title: string
+  fileName: string
+  format: RuleDocFormat
+  sourceLang: string
+  targetLang: string
+  role: RuleDocRole
+  enabled: boolean
+  sectionsCount: number
+  tablesCount: number
+  glossaryCount: number
+  detectedModes: string[]
+}
+
+export interface RuleDocSkippedItem {
+  fileName: string
+  reason: string
+}
+
+export interface RuleDocFailedItem {
+  fileName: string
+  errorCode: string
+  error: string
+  recoveryHint?: string
+}
+
+export interface RuleDocImportReport {
+  ok: boolean
+  imported: RuleDocImportItem[]
+  updated: RuleDocImportItem[]
+  skipped: RuleDocSkippedItem[]
+  failed: RuleDocFailedItem[]
+  warnings: string[]
+  totalProcessed: number
+}
 
 // ---------------------------------------------------------------------------
 // Assembled Rule Context & Post-Check Contracts

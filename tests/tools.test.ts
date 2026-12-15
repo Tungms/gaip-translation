@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { extractTranslationPayload } from '../src/client/format.ts'
 import { buildDocxFromMarkdown, FileTempDocxStore } from '../src/docx/index.ts'
@@ -378,5 +379,174 @@ describe('5 Global Host Tools v0.2.0 (src/tools/index.ts)', () => {
     )
     expect(res.content.length).toBe(2)
     expect((res.content[1] as { text?: string }).text).toContain(payload.downloadUrl!)
+  })
+
+  it('translation_import_rule imports single files, multiple filePaths, .zip, directories, inline content, and reports duplicate warnings', async () => {
+    const tools = createTranslationTools({ ruleStore, tempStore, llm: mockLlm })
+    const importTool = tools.find((t) => t.name === TOOL_NAMES.IMPORT_RULE)!
+
+    // 1. Missing input -> clean error
+    const missingRes = await runTool(importTool, {})
+    const missingJson = JSON.parse((missingRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      errorCode: string
+    }
+    expect(missingJson.ok).toBe(false)
+    expect(missingJson.errorCode).toBe('MISSING_INPUT')
+
+    // 2. Inline Markdown content with explicit auto-detection
+    const inlineRes = await runTool(importTool, {
+      content: '# Vietnamese to Thai Translation Guide\n\n## 1. Rules\nUse formal Thai.\n\n| Tiếng Việt | Tiếng Thái |\n| --- | --- |\n| Đảo Phú Quốc | เกาะฟูก๊วก |',
+      fileName: 'vi-th-guide.md',
+    })
+    const inlineJson = JSON.parse((inlineRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      action: string
+      imported: Array<{ docId: string; sourceLang: string; targetLang: string; glossaryCount: number }>
+      updated: unknown[]
+    }
+    expect(inlineJson.ok).toBe(true)
+    expect(inlineJson.action).toBe('import')
+    expect(inlineJson.imported).toHaveLength(1)
+    expect(inlineJson.imported[0].sourceLang).toBe('vi')
+    expect(inlineJson.imported[0].targetLang).toBe('th')
+    expect(inlineJson.imported[0].glossaryCount).toBe(1)
+
+    // 3. Re-importing exact same filename updates in-place (replaceExisting defaults to true)
+    const reimportRes = await runTool(importTool, {
+      content: '# Vietnamese to Thai Guide v2\n\nUpdated rules.',
+      fileName: 'vi-th-guide.md',
+    })
+    const reimportJson = JSON.parse((reimportRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      imported: unknown[]
+      updated: Array<{ docId: string; title: string }>
+    }
+    expect(reimportJson.ok).toBe(true)
+    expect(reimportJson.imported).toHaveLength(0)
+    expect(reimportJson.updated).toHaveLength(1)
+    expect(reimportJson.updated[0].docId).toBe(inlineJson.imported[0].docId)
+
+    // 4. Multi-file + .zip import via filePaths (plus duplicate vi->en coverage warning!)
+    const zipPath = path.join(tmpDir, 'rules-pack.zip')
+    const zipBytes = zipSync({
+      'SKILL.md': strToU8('# Skill Manifest\nIgnored by default.'),
+      'references/general-rules.md': strToU8('# General Translation Rules (All Languages)\nKeep numbers intact.'),
+      'references/vi-ar-guide.md': strToU8('# Vietnamese to Arabic Guide\n| Tiếng Việt | Tiếng Ả Rập |\n| --- | --- |\n| Cầu Hôn | جسر العشاق |'),
+      'references/vi-en-guide.md': strToU8('# Extra English Guide\nExtra rules for English.'),
+    })
+    await fs.writeFile(zipPath, zipBytes)
+
+    const hiFile = path.join(tmpDir, 'vi-hi-guide.md')
+    await fs.writeFile(hiFile, '# Vietnamese to Hindi Guide\nUse Devanagari script.', 'utf8')
+
+    const batchRes = await runTool(importTool, {
+      filePaths: [zipPath, hiFile],
+    })
+    const batchJson = JSON.parse((batchRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      imported: Array<{ fileName: string; sourceLang: string; targetLang: string }>
+      skipped: Array<{ fileName: string }>
+      warnings: string[]
+    }
+    expect(batchJson.ok).toBe(true)
+    expect(batchJson.imported.map((d) => d.fileName).sort()).toEqual([
+      'general-rules.md',
+      'vi-ar-guide.md',
+      'vi-en-guide.md',
+      'vi-hi-guide.md',
+    ])
+    expect(batchJson.skipped.some((s) => s.fileName.includes('SKILL.md'))).toBe(true)
+    // Duplicate vi->en coverage warning because Guide_SunGroup_VI_EN.md was already enabled!
+    expect(batchJson.warnings.some((w) => w.includes('vi → en'))).toBe(true)
+  })
+
+  it('translation_manage_rules supports list, toggle, update, delete, and clean error paths', async () => {
+    const tools = createTranslationTools({ ruleStore, tempStore, llm: mockLlm })
+    const manageTool = tools.find((t) => t.name === TOOL_NAMES.MANAGE_RULES)!
+
+    // 1. list
+    const listRes = await runTool(manageTool, { action: 'list' })
+    const listJson = JSON.parse((listRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      action: string
+      totalCount: number
+      enabledCount: number
+      docs: Array<{ id: string; title: string; enabled: boolean }>
+    }
+    expect(listJson.ok).toBe(true)
+    expect(listJson.action).toBe('list')
+    expect(listJson.totalCount).toBe(1)
+    expect(listJson.enabledCount).toBe(1)
+    const docId = listJson.docs[0].id
+
+    // 2. toggle off
+    const toggleRes = await runTool(manageTool, {
+      action: 'toggle',
+      docId,
+      enabled: false,
+    })
+    const toggleJson = JSON.parse((toggleRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      doc: { id: string; enabled: boolean }
+    }
+    expect(toggleJson.ok).toBe(true)
+    expect(toggleJson.doc.enabled).toBe(false)
+
+    // 3. update metadata (normalizing targetLang alias -> zh-hant)
+    const updateRes = await runTool(manageTool, {
+      action: 'update',
+      docId,
+      title: 'Updated Traditional Chinese Guide',
+      sourceLang: 'vi',
+      targetLang: 'Tiếng Đài',
+      role: 'reference',
+      enabled: true,
+    })
+    const updateJson = JSON.parse((updateRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      doc: { title: string; sourceLang: string; targetLang: string; role: string; enabled: boolean }
+    }
+    expect(updateJson.ok).toBe(true)
+    expect(updateJson.doc).toMatchObject({
+      title: 'Updated Traditional Chinese Guide',
+      sourceLang: 'vi',
+      targetLang: 'zh-hant',
+      role: 'reference',
+      enabled: true,
+    })
+
+    // 4. update rejects targetLang="auto"
+    const badUpdateRes = await runTool(manageTool, {
+      action: 'update',
+      docId,
+      targetLang: 'auto',
+    })
+    const badUpdateJson = JSON.parse((badUpdateRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      errorCode: string
+    }
+    expect(badUpdateJson.ok).toBe(false)
+    expect(badUpdateJson.errorCode).toBe('INVALID_TARGET_LANG')
+
+    // 5. delete
+    const delRes = await runTool(manageTool, { action: 'delete', docId })
+    const delJson = JSON.parse((delRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      deletedDoc: { id: string }
+      totalDocsInStore: number
+    }
+    expect(delJson.ok).toBe(true)
+    expect(delJson.deletedDoc.id).toBe(docId)
+    expect(delJson.totalDocsInStore).toBe(0)
+
+    // 6. delete unknown -> RULE_DOC_NOT_FOUND
+    const notFoundRes = await runTool(manageTool, { action: 'delete', docId: 'missing-id' })
+    const notFoundJson = JSON.parse((notFoundRes.content[0] as { text: string }).text) as {
+      ok: boolean
+      errorCode: string
+    }
+    expect(notFoundJson.ok).toBe(false)
+    expect(notFoundJson.errorCode).toBe('RULE_DOC_NOT_FOUND')
   })
 })

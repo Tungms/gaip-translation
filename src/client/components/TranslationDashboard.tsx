@@ -9,6 +9,7 @@ import {
   fetchRuleDocs,
   fileToBase64,
   toggleRuleDoc,
+  updateRuleDoc,
   uploadRuleDoc,
 } from '../api.ts'
 import {
@@ -31,15 +32,39 @@ export interface TranslationDashboardProps {
   skipInitialFetch?: boolean
 }
 
-const ALLOWED_EXTENSIONS = ['.docx', '.md', '.txt']
+const ALLOWED_UPLOAD_EXTENSIONS = ['.docx', '.md', '.markdown', '.txt', '.xlsx', '.zip']
+const ALLOWED_REPLACE_EXTENSIONS = ['.docx', '.md', '.markdown', '.txt', '.xlsx']
 
-function isSupportedRuleFile(fileName: string): boolean {
+function isSupportedUploadFile(fileName: string): boolean {
   const lower = fileName.trim().toLowerCase()
-  return ALLOWED_EXTENSIONS.some((ext) => lower.endsWith(ext))
+  return ALLOWED_UPLOAD_EXTENSIONS.some((ext) => lower.endsWith(ext))
 }
 
-function isBinaryDocx(fileName: string): boolean {
-  return fileName.trim().toLowerCase().endsWith('.docx')
+function isSupportedReplaceFile(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase()
+  return ALLOWED_REPLACE_EXTENSIONS.some((ext) => lower.endsWith(ext))
+}
+
+function isBinaryUploadFile(fileName: string): boolean {
+  const lower = fileName.trim().toLowerCase()
+  return lower.endsWith('.docx') || lower.endsWith('.xlsx') || lower.endsWith('.zip')
+}
+
+function isZipFile(fileName: string): boolean {
+  return fileName.trim().toLowerCase().endsWith('.zip')
+}
+
+function isClientOsJunk(file: File): boolean {
+  const relPath =
+    (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
+  const segments = relPath.replace(/\\/g, '/').split('/').filter(Boolean)
+  for (const seg of segments) {
+    if (seg === '__MACOSX' || seg === 'node_modules' || seg.startsWith('.')) {
+      return true
+    }
+  }
+  const lower = file.name.trim().toLowerCase()
+  return lower === '.ds_store' || lower === 'thumbs.db' || lower === 'desktop.ini'
 }
 
 interface BannerState {
@@ -59,13 +84,15 @@ export function TranslationDashboard({
   const [loading, setLoading] = useState(!skipInitialFetch && !initialDocs)
   const [banner, setBanner] = useState<BannerState | null>(null)
 
-  // Dropzone & upload state
+  // Dropzone & multi-file / zip / folder upload state
   const [dragging, setDragging] = useState(false)
-  const [selectedFile, setSelectedFile] = useState<File | null>(null)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [autoDetectLang, setAutoDetectLang] = useState<boolean>(true)
   const [sourceLang, setSourceLang] = useState<string>('vi')
   const [targetLang, setTargetLang] = useState<string>('en')
   const [role, setRole] = useState<RuleDocRole>('rule')
   const [uploadingFile, setUploadingFile] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<string | null>(null)
 
   // Google Docs quick link state
   const [gdocsUrl, setGdocsUrl] = useState('')
@@ -79,12 +106,29 @@ export function TranslationDashboard({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
+  // Inline metadata editing state
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editSourceLang, setEditSourceLang] = useState('vi')
+  const [editTargetLang, setEditTargetLang] = useState('en')
+  const [editRole, setEditRole] = useState<RuleDocRole>('rule')
+  const [savingEdit, setSavingEdit] = useState(false)
+
   // Document viewer modal
   const [viewerDocId, setViewerDocId] = useState<string | null>(null)
 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const folderInputRef = useRef<HTMLInputElement | null>(null)
   const replaceInputRef = useRef<HTMLInputElement | null>(null)
   const replaceTargetRef = useRef<RuleDocSummary | null>(null)
+
+  useEffect(() => {
+    const el = folderInputRef.current
+    if (el) {
+      el.setAttribute('webkitdirectory', '')
+      el.setAttribute('directory', '')
+    }
+  }, [])
 
   const loadDocs = useCallback(async () => {
     setLoading(true)
@@ -107,18 +151,33 @@ export function TranslationDashboard({
     }
   }, [skipInitialFetch, loadDocs])
 
-  const acceptPickedFile = (file: File | null | undefined) => {
-    if (!file) return
-    if (!isSupportedRuleFile(file.name)) {
+  const acceptPickedFiles = (fileList: FileList | File[] | null | undefined) => {
+    if (!fileList || fileList.length === 0) return
+    const rawArr = Array.from(fileList).filter((f) => !isClientOsJunk(f))
+    if (rawArr.length === 0) {
       setBanner({ kind: 'danger', text: t('dropzone.unsupportedFile') })
       return
     }
+
+    const supported = rawArr.filter((f) => isSupportedUploadFile(f.name))
+    if (supported.length === 0) {
+      setBanner({ kind: 'danger', text: t('dropzone.unsupportedFile') })
+      return
+    }
+
     setBanner(null)
-    setSelectedFile(file)
-    const guessed = guessLangPairFromFileName(file.name)
-    if (guessed) {
-      setSourceLang(guessed.sourceLang)
-      setTargetLang(guessed.targetLang)
+    setSelectedFiles(supported)
+
+    const isMultiOrZip = supported.length > 1 || isZipFile(supported[0].name)
+    if (isMultiOrZip) {
+      setAutoDetectLang(true)
+    } else {
+      const guessed = guessLangPairFromFileName(supported[0].name)
+      if (guessed) {
+        setSourceLang(guessed.sourceLang)
+        setTargetLang(guessed.targetLang)
+      }
+      setAutoDetectLang(true)
     }
   }
 
@@ -126,53 +185,158 @@ export function TranslationDashboard({
     event.preventDefault()
     event.stopPropagation()
     setDragging(false)
-    const file = event.dataTransfer?.files?.[0]
-    acceptPickedFile(file)
+    acceptPickedFiles(event.dataTransfer?.files)
   }
 
-  const handleUploadSelectedFile = async () => {
-    if (!selectedFile || uploadingFile) return
+  const clearSelectedFiles = () => {
+    setSelectedFiles([])
+    setUploadProgress(null)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    if (folderInputRef.current) folderInputRef.current.value = ''
+  }
+
+  const handleUploadSelectedFiles = async () => {
+    if (selectedFiles.length === 0 || uploadingFile) return
     setUploadingFile(true)
     setBanner(null)
-    try {
-      const payload = isBinaryDocx(selectedFile.name)
-        ? {
-            fileName: selectedFile.name,
-            sourceLang,
-            targetLang,
-            role,
-            contentBase64: await fileToBase64(selectedFile),
-          }
-        : {
-            fileName: selectedFile.name,
-            sourceLang,
-            targetLang,
-            role,
-            contentText: await selectedFile.text(),
-          }
+    setUploadProgress(null)
 
-      const res = await uploadRuleDoc(payload)
-      if (!res.ok) {
-        setBanner({
-          kind: 'danger',
-          text: res.error || t('errors.uploadFailed'),
-          recoveryHint: res.recoveryHint,
-        })
-        return
+    const isSingleNonZip =
+      selectedFiles.length === 1 && !isZipFile(selectedFiles[0].name)
+
+    // Skip SKILL.md automatically when importing a multi-file batch / folder alongside rule files
+    const hasNonSkill = selectedFiles.some(
+      (f) => f.name.trim().toLowerCase() !== 'skill.md',
+    )
+    let skippedCount = 0
+    const uploadQueue: File[] = []
+    for (const file of selectedFiles) {
+      if (
+        !isSingleNonZip &&
+        hasNonSkill &&
+        file.name.trim().toLowerCase() === 'skill.md'
+      ) {
+        skippedCount += 1
+        continue
+      }
+      uploadQueue.push(file)
+    }
+
+    let importedCount = 0
+    let updatedCount = 0
+    let failedCount = 0
+    const failureDetails: string[] = []
+    let latestDocs: RuleDocSummary[] | null = null
+
+    try {
+      for (let i = 0; i < uploadQueue.length; i += 1) {
+        const file = uploadQueue[i]
+        if (uploadQueue.length > 1) {
+          setUploadProgress(
+            t('dropzone.uploadingProgress', {
+              current: i + 1,
+              total: uploadQueue.length,
+              fileName: file.name,
+            }),
+          )
+        }
+
+        const basePayload = isBinaryUploadFile(file.name)
+          ? {
+              fileName: file.name,
+              contentBase64: await fileToBase64(file),
+            }
+          : {
+              fileName: file.name,
+              contentText: await file.text(),
+            }
+
+        const payload = {
+          ...basePayload,
+          autoDetectLang,
+          ...(!autoDetectLang ? { sourceLang, targetLang, role } : {}),
+          replaceExisting: !isSingleNonZip,
+        }
+
+        const res = await uploadRuleDoc(payload)
+        if (!res.ok) {
+          if (isSingleNonZip) {
+            setBanner({
+              kind: 'danger',
+              text: res.error || t('errors.uploadFailed'),
+              recoveryHint: res.recoveryHint,
+            })
+            return
+          }
+          if (res.report) {
+            importedCount += res.report.imported.length
+            updatedCount += res.report.updated.length
+            skippedCount += res.report.skipped.length
+            failedCount += Math.max(1, res.report.failed.length)
+          } else {
+            failedCount += 1
+          }
+          failureDetails.push(`${file.name}: ${res.error || t('errors.uploadFailed')}`)
+          if (res.docs) latestDocs = res.docs
+          continue
+        }
+
+        latestDocs = res.docs
+
+        if (res.isBatch && res.report) {
+          importedCount += res.report.imported.length
+          updatedCount += res.report.updated.length
+          skippedCount += res.report.skipped.length
+          failedCount += res.report.failed.length
+          for (const fail of res.report.failed) {
+            failureDetails.push(`${fail.fileName}: ${fail.error}`)
+          }
+        } else if (isSingleNonZip && res.doc) {
+          setDocs(res.docs)
+          clearSelectedFiles()
+          setBanner({
+            kind: 'ok',
+            text: t('dropzone.uploadSuccess', {
+              title: res.doc.title,
+              sections: res.doc.sectionsCount,
+              tables: res.doc.tablesCount,
+              terms: res.doc.termsCount,
+            }),
+          })
+          return
+        } else if (res.action === 'updated') {
+          updatedCount += 1
+        } else {
+          importedCount += 1
+        }
       }
 
-      setDocs(res.docs)
-      setSelectedFile(null)
-      if (fileInputRef.current) fileInputRef.current.value = ''
-      setBanner({
-        kind: 'ok',
-        text: t('dropzone.uploadSuccess', {
-          title: res.doc.title,
-          sections: res.doc.sectionsCount,
-          tables: res.doc.tablesCount,
-          terms: res.doc.termsCount,
-        }),
-      })
+      if (latestDocs) {
+        setDocs(latestDocs)
+      }
+      clearSelectedFiles()
+
+      if (failedCount > 0) {
+        setBanner({
+          kind: importedCount + updatedCount > 0 ? 'ok' : 'danger',
+          text: t('dropzone.batchWithErrors', {
+            imported: importedCount,
+            updated: updatedCount,
+            skipped: skippedCount,
+            failed: failedCount,
+          }),
+          recoveryHint: failureDetails.slice(0, 3).join(' · '),
+        })
+      } else {
+        setBanner({
+          kind: 'ok',
+          text: t('dropzone.batchSuccess', {
+            imported: importedCount,
+            updated: updatedCount,
+            skipped: skippedCount,
+          }),
+        })
+      }
     } catch (err) {
       setBanner({
         kind: 'danger',
@@ -180,6 +344,7 @@ export function TranslationDashboard({
       })
     } finally {
       setUploadingFile(false)
+      setUploadProgress(null)
     }
   }
 
@@ -195,9 +360,8 @@ export function TranslationDashboard({
     try {
       const res = await uploadRuleDoc({
         googleDocsUrl: trimmed,
-        sourceLang,
-        targetLang,
-        role,
+        autoDetectLang,
+        ...(!autoDetectLang ? { sourceLang, targetLang, role } : {}),
       })
       if (!res.ok) {
         setBanner({
@@ -209,15 +373,17 @@ export function TranslationDashboard({
       }
       setDocs(res.docs)
       setGdocsUrl('')
-      setBanner({
-        kind: 'ok',
-        text: t('dropzone.uploadSuccess', {
-          title: res.doc.title,
-          sections: res.doc.sectionsCount,
-          tables: res.doc.tablesCount,
-          terms: res.doc.termsCount,
-        }),
-      })
+      if (res.doc) {
+        setBanner({
+          kind: 'ok',
+          text: t('dropzone.uploadSuccess', {
+            title: res.doc.title,
+            sections: res.doc.sectionsCount,
+            tables: res.doc.tablesCount,
+            terms: res.doc.termsCount,
+          }),
+        })
+      }
     } catch (err) {
       setBanner({
         kind: 'danger',
@@ -250,6 +416,42 @@ export function TranslationDashboard({
     }
   }
 
+  const handleStartEdit = (doc: RuleDocSummary) => {
+    setEditingId(doc.id)
+    setEditTitle(doc.title)
+    setEditSourceLang(doc.sourceLang)
+    setEditTargetLang(doc.targetLang)
+    setEditRole(doc.role)
+  }
+
+  const handleSaveEdit = async (doc: RuleDocSummary) => {
+    if (savingEdit) return
+    setSavingEdit(true)
+    setBanner(null)
+    try {
+      const res = await updateRuleDoc({
+        id: doc.id,
+        title: editTitle.trim() || doc.title,
+        sourceLang: editSourceLang,
+        targetLang: editTargetLang,
+        role: editRole,
+      })
+      setDocs(res.docs)
+      setEditingId(null)
+      setBanner({
+        kind: 'ok',
+        text: t('list.updateSuccess', { title: res.doc.title }),
+      })
+    } catch (err) {
+      setBanner({
+        kind: 'danger',
+        text: err instanceof Error ? err.message : t('errors.updateFailed'),
+      })
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
   const handleStartReplace = (doc: RuleDocSummary) => {
     replaceTargetRef.current = doc
     if (replaceInputRef.current) {
@@ -263,15 +465,15 @@ export function TranslationDashboard({
     replaceTargetRef.current = null
     if (!file || !target) return
 
-    if (!isSupportedRuleFile(file.name)) {
-      setBanner({ kind: 'danger', text: t('dropzone.unsupportedFile') })
+    if (!isSupportedReplaceFile(file.name)) {
+      setBanner({ kind: 'danger', text: t('dropzone.unsupportedReplaceFile') })
       return
     }
 
     setReplacingId(target.id)
     setBanner(null)
     try {
-      const payload = isBinaryDocx(file.name)
+      const payload = isBinaryUploadFile(file.name)
         ? {
             replaceId: target.id,
             fileName: file.name,
@@ -299,15 +501,17 @@ export function TranslationDashboard({
         return
       }
       setDocs(res.docs)
-      setBanner({
-        kind: 'ok',
-        text: t('dropzone.replaceSuccess', {
-          title: res.doc.title,
-          sections: res.doc.sectionsCount,
-          tables: res.doc.tablesCount,
-          terms: res.doc.termsCount,
-        }),
-      })
+      if (res.doc) {
+        setBanner({
+          kind: 'ok',
+          text: t('dropzone.replaceSuccess', {
+            title: res.doc.title,
+            sections: res.doc.sectionsCount,
+            tables: res.doc.tablesCount,
+            terms: res.doc.termsCount,
+          }),
+        })
+      }
     } catch (err) {
       setBanner({
         kind: 'danger',
@@ -378,7 +582,9 @@ export function TranslationDashboard({
     [docs, viewerDocId],
   )
 
-  const showConfigBar = Boolean(selectedFile) || gdocsUrl.trim().length > 0
+  const hasSelectedFiles = selectedFiles.length > 0
+  const showConfigBar = hasSelectedFiles || gdocsUrl.trim().length > 0
+  const totalSelectedBytes = selectedFiles.reduce((sum, f) => sum + f.size, 0)
 
   return (
     <div className="gaip-tr-root" data-panel-id={PANEL_ID} data-gaip-tr-dashboard="root">
@@ -410,16 +616,26 @@ export function TranslationDashboard({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".docx,.md,.txt"
+            accept=".docx,.md,.txt,.xlsx,.zip"
+            multiple
             style={{ display: 'none' }}
             onChange={(event) => {
-              acceptPickedFile(event.target.files?.[0])
+              acceptPickedFiles(event.target.files)
+            }}
+          />
+          <input
+            ref={folderInputRef}
+            type="file"
+            multiple
+            style={{ display: 'none' }}
+            onChange={(event) => {
+              acceptPickedFiles(event.target.files)
             }}
           />
           <input
             ref={replaceInputRef}
             type="file"
-            accept=".docx,.md,.txt"
+            accept=".docx,.md,.txt,.xlsx"
             style={{ display: 'none' }}
             onChange={(event) => {
               void handleReplaceFileChosen(event.target.files?.[0])
@@ -429,7 +645,7 @@ export function TranslationDashboard({
           <div
             className="gaip-tr-dropzone"
             data-dragging={dragging}
-            data-has-file={Boolean(selectedFile)}
+            data-has-file={hasSelectedFiles}
             onDragOver={(event) => {
               event.preventDefault()
               event.stopPropagation()
@@ -442,47 +658,83 @@ export function TranslationDashboard({
             }}
             onDrop={handleDrop}
             onClick={() => {
-              if (!selectedFile) {
+              if (!hasSelectedFiles) {
                 fileInputRef.current?.click()
               }
             }}
           >
-            {selectedFile ? (
-              <div className="gaip-tr-dropzone-picked">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
-                  <span className="gaip-tr-badge gaip-tr-badge-accent">
-                    {selectedFile.name.split('.').pop()?.toUpperCase() || 'FILE'}
-                  </span>
-                  <strong className="gaip-tr-file-name" title={selectedFile.name}>
-                    {selectedFile.name}
-                  </strong>
-                  <span className="gaip-tr-muted">{formatBytes(selectedFile.size)}</span>
+            {hasSelectedFiles ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="gaip-tr-dropzone-picked">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
+                    {selectedFiles.length === 1 ? (
+                      <>
+                        <span className="gaip-tr-badge gaip-tr-badge-accent">
+                          {selectedFiles[0].name.split('.').pop()?.toUpperCase() || 'FILE'}
+                        </span>
+                        <strong className="gaip-tr-file-name" title={selectedFiles[0].name}>
+                          {selectedFiles[0].name}
+                        </strong>
+                        <span className="gaip-tr-muted">{formatBytes(selectedFiles[0].size)}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="gaip-tr-badge gaip-tr-badge-accent">
+                          {t('dropzone.selectedCount', { count: selectedFiles.length })}
+                        </span>
+                        <span className="gaip-tr-muted">{formatBytes(totalSelectedBytes)}</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="gaip-tr-dropzone-actions">
+                    <button
+                      type="button"
+                      className="gaip-tr-btn gaip-tr-btn-sm"
+                      disabled={uploadingFile}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        fileInputRef.current?.click()
+                      }}
+                    >
+                      {t('dropzone.changeFile')}
+                    </button>
+                    <button
+                      type="button"
+                      className="gaip-tr-btn gaip-tr-btn-sm"
+                      disabled={uploadingFile}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        folderInputRef.current?.click()
+                      }}
+                    >
+                      {t('dropzone.chooseFolder')}
+                    </button>
+                    <button
+                      type="button"
+                      className="gaip-tr-btn gaip-tr-btn-ghost gaip-tr-btn-sm"
+                      disabled={uploadingFile}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        clearSelectedFiles()
+                      }}
+                    >
+                      {t('dropzone.clearFile')}
+                    </button>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="gaip-tr-btn gaip-tr-btn-sm"
-                    disabled={uploadingFile}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      fileInputRef.current?.click()
-                    }}
-                  >
-                    {t('dropzone.changeFile')}
-                  </button>
-                  <button
-                    type="button"
-                    className="gaip-tr-btn gaip-tr-btn-ghost gaip-tr-btn-sm"
-                    disabled={uploadingFile}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      setSelectedFile(null)
-                      if (fileInputRef.current) fileInputRef.current.value = ''
-                    }}
-                  >
-                    {t('dropzone.clearFile')}
-                  </button>
-                </div>
+
+                {selectedFiles.length > 1 ? (
+                  <div className="gaip-tr-file-chips">
+                    {selectedFiles.slice(0, 16).map((file, idx) => (
+                      <span key={`${file.name}-${idx}`} className="gaip-tr-badge" title={file.name}>
+                        {file.name}
+                      </span>
+                    ))}
+                    {selectedFiles.length > 16 ? (
+                      <span className="gaip-tr-muted">{`+${selectedFiles.length - 16}`}</span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="gaip-tr-dropzone-empty">
@@ -506,16 +758,28 @@ export function TranslationDashboard({
                   <strong>{t('dropzone.title')}</strong>
                   <span className="gaip-tr-muted">{t('dropzone.hint')}</span>
                 </div>
-                <button
-                  type="button"
-                  className="gaip-tr-btn gaip-tr-btn-sm"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    fileInputRef.current?.click()
-                  }}
-                >
-                  {t('dropzone.chooseFile')}
-                </button>
+                <div className="gaip-tr-dropzone-actions">
+                  <button
+                    type="button"
+                    className="gaip-tr-btn gaip-tr-btn-sm"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      fileInputRef.current?.click()
+                    }}
+                  >
+                    {t('dropzone.chooseFile')}
+                  </button>
+                  <button
+                    type="button"
+                    className="gaip-tr-btn gaip-tr-btn-sm"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      folderInputRef.current?.click()
+                    }}
+                  >
+                    {t('dropzone.chooseFolder')}
+                  </button>
+                </div>
               </div>
             )}
 
@@ -524,75 +788,94 @@ export function TranslationDashboard({
                 className="gaip-tr-upload-controls"
                 onClick={(event) => event.stopPropagation()}
               >
-                <div className="gaip-tr-lang-pair-picker">
-                  <select
-                    aria-label={t('dropzone.sourceLang')}
-                    className="gaip-tr-select gaip-tr-select-compact"
-                    value={sourceLang}
-                    onChange={(event) => setSourceLang(event.target.value)}
-                  >
-                    {SOURCE_LANG_OPTIONS.map((code) => (
-                      <option key={code} value={code}>
-                        {getLangFullName(code, locale)}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="gaip-tr-arrow" aria-hidden="true">
-                    →
-                  </span>
-                  <select
-                    aria-label={t('dropzone.targetLang')}
-                    className="gaip-tr-select gaip-tr-select-compact"
-                    value={targetLang}
-                    onChange={(event) => setTargetLang(event.target.value)}
-                  >
-                    {TARGET_LANG_OPTIONS.map((code) => (
-                      <option key={code} value={code}>
-                        {getLangFullName(code, locale)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <label className="gaip-tr-autodetect-label" title={t('dropzone.autoDetectHint')}>
+                  <input
+                    type="checkbox"
+                    checked={autoDetectLang}
+                    onChange={(event) => setAutoDetectLang(event.target.checked)}
+                  />
+                  <span>{t('dropzone.autoDetectLang')}</span>
+                </label>
 
-                <div
-                  className="gaip-tr-segmented"
-                  role="radiogroup"
-                  aria-label={t('dropzone.roleLabel')}
-                >
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={role === 'rule'}
-                    className="gaip-tr-segmented-btn"
-                    data-active={role === 'rule'}
-                    onClick={() => setRole('rule')}
-                  >
-                    {t('dropzone.roleRule')}
-                  </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={role === 'reference'}
-                    className="gaip-tr-segmented-btn"
-                    data-active={role === 'reference'}
-                    onClick={() => setRole('reference')}
-                  >
-                    {t('dropzone.roleReference')}
-                  </button>
-                </div>
+                {!autoDetectLang ? (
+                  <>
+                    <div className="gaip-tr-lang-pair-picker">
+                      <select
+                        aria-label={t('dropzone.sourceLang')}
+                        className="gaip-tr-select gaip-tr-select-compact"
+                        value={sourceLang}
+                        onChange={(event) => setSourceLang(event.target.value)}
+                      >
+                        {SOURCE_LANG_OPTIONS.map((code) => (
+                          <option key={code} value={code}>
+                            {getLangFullName(code, locale)}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="gaip-tr-arrow" aria-hidden="true">
+                        →
+                      </span>
+                      <select
+                        aria-label={t('dropzone.targetLang')}
+                        className="gaip-tr-select gaip-tr-select-compact"
+                        value={targetLang}
+                        onChange={(event) => setTargetLang(event.target.value)}
+                      >
+                        {TARGET_LANG_OPTIONS.map((code) => (
+                          <option key={code} value={code}>
+                            {getLangFullName(code, locale)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-                {selectedFile ? (
+                    <div
+                      className="gaip-tr-segmented"
+                      role="radiogroup"
+                      aria-label={t('dropzone.roleLabel')}
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={role === 'rule'}
+                        className="gaip-tr-segmented-btn"
+                        data-active={role === 'rule'}
+                        onClick={() => setRole('rule')}
+                      >
+                        {t('dropzone.roleRule')}
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={role === 'reference'}
+                        className="gaip-tr-segmented-btn"
+                        data-active={role === 'reference'}
+                        onClick={() => setRole('reference')}
+                      >
+                        {t('dropzone.roleReference')}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <span className="gaip-tr-muted">{t('dropzone.autoDetectHint')}</span>
+                )}
+
+                {hasSelectedFiles ? (
                   <button
                     type="button"
                     className="gaip-tr-btn gaip-tr-btn-primary"
                     disabled={uploadingFile}
                     onClick={() => {
-                      void handleUploadSelectedFile()
+                      void handleUploadSelectedFiles()
                     }}
                   >
                     {uploadingFile ? <SpinnerIcon /> : null}
                     <span>
-                      {uploadingFile ? t('dropzone.uploading') : t('dropzone.uploadBtn')}
+                      {uploadingFile
+                        ? uploadProgress || t('dropzone.uploading')
+                        : selectedFiles.length > 1
+                          ? t('dropzone.uploadBatchBtn', { count: selectedFiles.length })
+                          : t('dropzone.uploadBtn')}
                     </span>
                   </button>
                 ) : null}
@@ -700,6 +983,7 @@ export function TranslationDashboard({
                 const isReplacing = replacingId === doc.id
                 const isDeleting = deletingId === doc.id
                 const isToggling = togglingId === doc.id
+                const isEditing = editingId === doc.id
 
                 return (
                   <article
@@ -779,6 +1063,20 @@ export function TranslationDashboard({
                       <button
                         type="button"
                         className="gaip-tr-btn gaip-tr-btn-sm"
+                        onClick={() => {
+                          if (isEditing) {
+                            setEditingId(null)
+                          } else {
+                            handleStartEdit(doc)
+                          }
+                        }}
+                      >
+                        {t('list.editMeta')}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="gaip-tr-btn gaip-tr-btn-sm"
                         disabled={isReplacing}
                         onClick={() => handleStartReplace(doc)}
                       >
@@ -821,6 +1119,78 @@ export function TranslationDashboard({
                         </button>
                       )}
                     </div>
+
+                    {isEditing ? (
+                      <div className="gaip-tr-doc-edit-row">
+                        <input
+                          type="text"
+                          className="gaip-tr-input"
+                          style={{ flex: '1 1 200px', minWidth: 160 }}
+                          value={editTitle}
+                          placeholder={t('list.editTitlePlaceholder')}
+                          onChange={(event) => setEditTitle(event.target.value)}
+                        />
+                        <div className="gaip-tr-lang-pair-picker">
+                          <select
+                            aria-label={t('dropzone.sourceLang')}
+                            className="gaip-tr-select gaip-tr-select-compact"
+                            value={editSourceLang}
+                            onChange={(event) => setEditSourceLang(event.target.value)}
+                          >
+                            {SOURCE_LANG_OPTIONS.map((code) => (
+                              <option key={code} value={code}>
+                                {getLangFullName(code, locale)}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="gaip-tr-arrow" aria-hidden="true">
+                            →
+                          </span>
+                          <select
+                            aria-label={t('dropzone.targetLang')}
+                            className="gaip-tr-select gaip-tr-select-compact"
+                            value={editTargetLang}
+                            onChange={(event) => setEditTargetLang(event.target.value)}
+                          >
+                            {TARGET_LANG_OPTIONS.map((code) => (
+                              <option key={code} value={code}>
+                                {getLangFullName(code, locale)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <select
+                          aria-label={t('dropzone.roleLabel')}
+                          className="gaip-tr-select gaip-tr-select-compact"
+                          value={editRole}
+                          onChange={(event) =>
+                            setEditRole(event.target.value as RuleDocRole)
+                          }
+                        >
+                          <option value="rule">{t('dropzone.roleRule')}</option>
+                          <option value="reference">{t('dropzone.roleReference')}</option>
+                        </select>
+                        <button
+                          type="button"
+                          className="gaip-tr-btn gaip-tr-btn-primary gaip-tr-btn-sm"
+                          disabled={savingEdit}
+                          onClick={() => {
+                            void handleSaveEdit(doc)
+                          }}
+                        >
+                          {savingEdit ? <SpinnerIcon /> : null}
+                          <span>{savingEdit ? t('list.savingMeta') : t('list.saveMeta')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="gaip-tr-btn gaip-tr-btn-ghost gaip-tr-btn-sm"
+                          disabled={savingEdit}
+                          onClick={() => setEditingId(null)}
+                        >
+                          {t('actions.cancel')}
+                        </button>
+                      </div>
+                    ) : null}
                   </article>
                 )
               })}

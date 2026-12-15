@@ -1149,6 +1149,75 @@ html[data-sg-style-dark] .gaip-tr-card,
   gap: 8px;
   flex-shrink: 0;
 }
+
+.gaip-tr-dropzone-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gaip-tr-autodetect-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--gaip-tr-fg);
+  cursor: pointer;
+  user-select: none;
+  padding: 4px 8px;
+  border-radius: var(--gaip-tr-radius-sm);
+  border: 1px solid var(--gaip-tr-border);
+  background: var(--gaip-tr-surface);
+}
+
+.gaip-tr-autodetect-label input[type='checkbox'] {
+  accent-color: var(--gaip-tr-accent-solid);
+  cursor: pointer;
+}
+
+.gaip-tr-file-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.gaip-tr-doc-edit-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  margin-top: 6px;
+  border-top: 1px solid var(--gaip-tr-border);
+}
+
+.gaip-tr-rule-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.gaip-tr-rule-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: var(--gaip-tr-radius-sm);
+  border: 1px solid var(--gaip-tr-border);
+  background: var(--gaip-tr-surface);
+  font-size: 12px;
+}
 `
 
 /**

@@ -1,4 +1,5 @@
 import type {
+  RuleDocImportReport,
   RuleDocSummary,
   RuleDocument,
   RuleStoreBackendKind,
@@ -94,15 +95,27 @@ export interface RuleDocDetailResponse {
 export type RuleDocUploadResponse =
   | {
       ok: true
-      doc: RuleDocSummary
+      isBatch?: boolean
+      action?: 'imported' | 'updated'
+      doc?: RuleDocSummary
+      report?: RuleDocImportReport
       docs: RuleDocSummary[]
     }
   | {
       ok: false
+      isBatch?: boolean
       error: string
       recoveryHint?: string
       errorCode?: string
+      report?: RuleDocImportReport
+      docs?: RuleDocSummary[]
     }
+
+export interface RuleDocUpdateResponse {
+  ok: true
+  doc: RuleDocSummary
+  docs: RuleDocSummary[]
+}
 
 export interface RuleDocMutateResponse {
   ok: true

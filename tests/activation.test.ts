@@ -4,10 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkillProvider, SkillProviderControl } from '@deepseek-ai/dsh-skill'
 import {
+  detectRuleStoreIntent,
   detectTranslationIntent,
   registerTranslationPreStepHook,
   registerTranslationSkillProvider,
+  registerTranslationSystemPrompt,
   TRANSLATION_SKILL_NAME,
+  TRANSLATION_SYSTEM_PROMPT_SECTION,
   type PreStepDecisionLike,
   type PreStepPayloadLike,
 } from '../src/activation/index.ts'
@@ -48,6 +51,33 @@ describe('detectTranslationIntent', () => {
     ]
     for (const sample of negatives) {
       expect(detectTranslationIntent(sample), `Expected NO match for: "${sample}"`).toBe(false)
+    }
+  })
+
+  it('detectRuleStoreIntent matches Vietnamese/English rule-store chat requests without false positives', () => {
+    const positives = [
+      'Thêm các file quy tắc này vào Kho quy tắc dịch giúp tôi',
+      'Nạp tệp glossary.xlsx này vào kho quy tắc',
+      'Liệt kê danh sách tài liệu trong Kho quy tắc dịch',
+      'Tắt tài liệu quy tắc dịch tiếng Nga giúp mình',
+      'Please import these translation rules into the rule store',
+      'Upload this translation glossary',
+      'Cập nhật bảng thuật ngữ dịch mới nhất',
+    ]
+    for (const sample of positives) {
+      expect(detectRuleStoreIntent(sample), `Expected rule-store match for: "${sample}"`).toBe(true)
+    }
+
+    const negatives = [
+      'Chất lượng dịch vụ khách hàng của Sun World rất tốt',
+      'Thống kê giao dịch bất động sản quý 4',
+      'Kế hoạch chiến dịch truyền thông Tết 2027',
+      'Tóm tắt báo cáo tài chính quý 3 giúp tôi',
+      'Viết email cảm ơn đối tác bằng tiếng Việt',
+      '   ',
+    ]
+    for (const sample of negatives) {
+      expect(detectRuleStoreIntent(sample), `Expected NO rule-store match for: "${sample}"`).toBe(false)
     }
   })
 })
@@ -232,7 +262,26 @@ describe('Dynamic Skill Provider & agent/pre-step Hook v0.2.0', () => {
       expect(afterToolRes.messages).toHaveLength(1)
     }
 
-    // 4. Reject decision from downstream waterfall -> propagated untouched
+    // 4. Rule-store management intent -> appends reminder directing agent to translation_import_rule / translation_manage_rules
+    const storeMsg = {
+      id: 'm3',
+      role: 'user',
+      content: [{ type: 'text', text: 'Nạp file quy tắc này vào Kho quy tắc dịch giúp tôi' }],
+      source: { kind: 'user' },
+    }
+    const storeRes = await listener!(
+      { messages: [storeMsg], turn: 4, step: 1 },
+      async () => ({ kind: 'enter', messages: [storeMsg] }),
+    )
+    expect(storeRes.kind).toBe('enter')
+    if (storeRes.kind === 'enter') {
+      expect(storeRes.messages).toHaveLength(2)
+      const reminderText = JSON.stringify(storeRes.messages[1].content)
+      expect(reminderText).toContain(TOOL_NAMES.IMPORT_RULE)
+      expect(reminderText).toContain(TOOL_NAMES.MANAGE_RULES)
+    }
+
+    // 5. Reject decision from downstream waterfall -> propagated untouched
     const rejectRes = await listener!(
       { messages: [trMsg], turn: 3, step: 1 },
       async () => ({ kind: 'reject' }),
@@ -241,5 +290,28 @@ describe('Dynamic Skill Provider & agent/pre-step Hook v0.2.0', () => {
 
     dispose()
     expect(listener).toBeUndefined()
+  })
+
+  it('registers and disposes the static system prompt guidance section', () => {
+    const sections: Array<{ name: string; text: string; interpolate?: boolean }> = []
+    let disposed = false
+    const dispose = registerTranslationSystemPrompt({
+      systemPrompt: {
+        section(sec) {
+          sections.push(sec)
+          return () => {
+            disposed = true
+          }
+        },
+      },
+    })
+
+    expect(sections).toHaveLength(1)
+    expect(sections[0].name).toBe(TRANSLATION_SYSTEM_PROMPT_SECTION)
+    expect(sections[0].interpolate).toBe(false)
+    expect(sections[0].text).toContain(TOOL_NAMES.IMPORT_RULE)
+    expect(sections[0].text).toContain(TOOL_NAMES.MANAGE_RULES)
+    dispose()
+    expect(disposed).toBe(true)
   })
 })

@@ -7,13 +7,19 @@ import {
   type DnsLookupFn,
 } from '../ingest/index.ts'
 import {
+  importZipRulePackage,
+  MAX_ZIP_BYTES,
+  normalizeLangCode,
   parseDocxRuleDocument,
   parseTextRuleDocument,
+  parseXlsxRuleDocument,
   RuleDocParseError,
 } from '../rules/index.ts'
 import {
   API_ROUTES,
   buildDownloadUrl,
+  RuleDocumentSchema,
+  RuleDocUpdateRequestSchema,
   RuleDocUploadRequestSchema,
   toRuleDocSummary,
   type RuleDocFormat,
@@ -46,6 +52,7 @@ export const TRANSLATION_ROUTE_PATHS = [
   API_ROUTES.RULE_DOCS,
   API_ROUTES.RULE_DOCS_DETAIL,
   API_ROUTES.RULE_DOCS_UPLOAD,
+  API_ROUTES.RULE_DOCS_UPDATE,
   API_ROUTES.RULE_DOCS_TOGGLE,
   API_ROUTES.RULE_DOCS_DELETE,
   API_ROUTES.EXPORT_DOCX,
@@ -165,6 +172,21 @@ function isLegacyDocFileName(fileName: string | undefined): boolean {
   return /\.doc$/i.test(fileName.trim())
 }
 
+function isLegacyXlsFileName(fileName: string | undefined): boolean {
+  if (!fileName) return false
+  return /\.xls$/i.test(fileName.trim())
+}
+
+function isXlsxFileName(fileName: string | undefined): boolean {
+  if (!fileName) return false
+  return /\.xlsx$/i.test(fileName.trim())
+}
+
+function isZipFileName(fileName: string | undefined): boolean {
+  if (!fileName) return false
+  return /\.zip$/i.test(fileName.trim())
+}
+
 function isTextFileName(fileName: string | undefined): boolean {
   if (!fileName) return false
   return /\.(md|markdown|txt)$/i.test(fileName.trim())
@@ -187,6 +209,53 @@ function mapUploadErrorToResponse(err: unknown): Response {
           error: 'Định dạng .doc cũ không được hỗ trợ nạp vào Kho quy tắc.',
           recoveryHint:
             'Hãy mở tệp bằng Microsoft Word hoặc Google Docs, lưu lại dưới dạng .docx (Word Document) rồi tải lên lại.',
+        },
+        422,
+      )
+    }
+    if (err.code === 'LEGACY_XLS_UNSUPPORTED') {
+      return jsonResponse(
+        {
+          ok: false,
+          errorCode: err.code,
+          error: 'Định dạng .xls cũ không được hỗ trợ nạp vào Kho quy tắc.',
+          recoveryHint:
+            'Hãy mở tệp bằng Microsoft Excel hoặc Google Sheets, lưu lại dưới dạng .xlsx rồi tải lên lại.',
+        },
+        422,
+      )
+    }
+    if (err.code === 'INVALID_XLSX') {
+      return jsonResponse(
+        {
+          ok: false,
+          errorCode: err.code,
+          error: 'Tệp .xlsx không hợp lệ hoặc không chứa trang tính có dữ liệu.',
+          recoveryHint:
+            'Hãy kiểm tra tệp có mở bình thường trong Microsoft Excel / Google Sheets rồi lưu lại thành tệp .xlsx chuẩn.',
+        },
+        422,
+      )
+    }
+    if (err.code === 'ZIP_PATH_TRAVERSAL') {
+      return jsonResponse(
+        {
+          ok: false,
+          errorCode: err.code,
+          error: 'Gói .zip chứa đường dẫn không an toàn (path traversal) và đã bị từ chối.',
+          recoveryHint: 'Hãy nén lại thư mục tài liệu quy tắc bằng công cụ nén chuẩn trước khi tải lên.',
+        },
+        400,
+      )
+    }
+    if (err.code === 'ZIP_LIMIT_EXCEEDED' || err.code === 'INVALID_ZIP') {
+      return jsonResponse(
+        {
+          ok: false,
+          errorCode: err.code,
+          error: err.message,
+          recoveryHint:
+            'Hãy kiểm tra tệp .zip hợp lệ (tối đa 25 MB nén, 50 MB giải nén, 100 tệp) rồi thử lại.',
         },
         422,
       )
@@ -236,7 +305,8 @@ function mapUploadErrorToResponse(err: unknown): Response {
       ok: false,
       errorCode: 'RULE_DOC_UPLOAD_FAILED',
       error: err instanceof Error ? err.message : String(err),
-      recoveryHint: 'Vui lòng kiểm tra lại định dạng tệp (.docx, .md, .txt) hoặc liên kết Google Docs công khai rồi thử lại.',
+      recoveryHint:
+        'Vui lòng kiểm tra lại định dạng tệp (.docx, .md, .txt, .xlsx, .zip) hoặc liên kết Google Docs công khai rồi thử lại.',
     },
     422,
   )
@@ -380,15 +450,102 @@ export function createTranslationRoutes(
         }
 
         try {
-          const existingDoc = data.replaceId
-            ? await ruleStore.getDoc(data.replaceId)
-            : null
+          // Handle .zip batch package uploads via shared package-ingest helper
+          if (data.contentBase64 && isZipFileName(data.fileName)) {
+            const decoded = Buffer.from(data.contentBase64, 'base64')
+            if (decoded.byteLength === 0) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'EMPTY_CONTENT',
+                  error: 'Gói .zip tải lên rỗng hoặc dữ liệu Base64 không hợp lệ.',
+                  recoveryHint: 'Hãy kiểm tra lại tệp .zip và tải lên lại.',
+                },
+                400,
+              )
+            }
+            if (decoded.byteLength > MAX_ZIP_BYTES) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'ZIP_LIMIT_EXCEEDED',
+                  error: `Gói .zip vượt quá giới hạn dung lượng 25 MB (${(decoded.byteLength / (1024 * 1024)).toFixed(1)} MB).`,
+                  recoveryHint: 'Hãy chia nhỏ gói .zip dưới 25 MB trước khi tải lên.',
+                },
+                400,
+              )
+            }
+
+            const report = await importZipRulePackage(ruleStore, new Uint8Array(decoded), {
+              actorEmail,
+              sourceLang: data.autoDetectLang ? undefined : data.sourceLang,
+              targetLang: data.autoDetectLang ? undefined : data.targetLang,
+              role: data.role,
+              enabled: data.enabled,
+              replaceExisting: data.replaceExisting ?? true,
+              autoDetectLang: data.autoDetectLang ?? (!data.sourceLang && !data.targetLang),
+              includeSkillManifest: data.includeSkillManifest ?? false,
+              signal: request.signal,
+            })
+
+            const docs = await ruleStore.listSummaries()
+            if (!report.ok) {
+              const firstFail = report.failed[0]
+              return jsonResponse(
+                {
+                  ok: false,
+                  isBatch: true,
+                  errorCode: firstFail?.errorCode ?? 'ZIP_IMPORT_FAILED',
+                  error:
+                    firstFail?.error ??
+                    'Không tìm thấy tài liệu quy tắc hợp lệ nào (.docx, .md, .txt, .xlsx) trong gói .zip.',
+                  recoveryHint:
+                    firstFail?.recoveryHint ??
+                    'Hãy kiểm tra gói .zip có chứa ít nhất một tệp .docx, .md, .txt hoặc .xlsx.',
+                  report,
+                  docs,
+                },
+                422,
+              )
+            }
+
+            const firstItem = report.imported[0] ?? report.updated[0]
+            const firstSummary = firstItem
+              ? docs.find((d) => d.id === firstItem.docId)
+              : undefined
+            return jsonResponse({
+              ok: true,
+              isBatch: true,
+              ...(firstSummary ? { doc: firstSummary } : {}),
+              report,
+              docs,
+            })
+          }
+
+          let existingDoc: RuleDocument | null = null
+          if (data.replaceId) {
+            existingDoc = await ruleStore.getDoc(data.replaceId)
+          } else if (data.replaceExisting && data.fileName) {
+            const existingAll = await ruleStore.listDocs()
+            existingDoc =
+              existingAll.find(
+                (d) =>
+                  d.fileName.trim().toLowerCase() ===
+                  data.fileName!.trim().toLowerCase(),
+              ) ?? null
+          }
 
           const preservedId = existingDoc?.id
-          const preservedEnabled = existingDoc?.enabled
-          const resolvedSourceLang = data.sourceLang ?? existingDoc?.sourceLang
-          const resolvedTargetLang = data.targetLang ?? existingDoc?.targetLang
-          const resolvedRole = data.role ?? existingDoc?.role
+          const preservedEnabled =
+            data.enabled !== undefined ? data.enabled : existingDoc?.enabled
+          const resolvedSourceLang = data.autoDetectLang
+            ? undefined
+            : data.sourceLang ?? (data.replaceId ? existingDoc?.sourceLang : undefined)
+          const resolvedTargetLang = data.autoDetectLang
+            ? undefined
+            : data.targetLang ?? (data.replaceId ? existingDoc?.targetLang : undefined)
+          const resolvedRole =
+            data.role ?? (data.replaceId ? existingDoc?.role : undefined)
 
           let parsedDoc: RuleDocument
 
@@ -419,6 +576,18 @@ export function createTranslationRoutes(
                   error: 'Định dạng .doc cũ không được hỗ trợ nạp vào Kho quy tắc.',
                   recoveryHint:
                     'Hãy mở tệp bằng Microsoft Word hoặc Google Docs, lưu lại dưới dạng .docx (Word Document) rồi tải lên lại.',
+                },
+                422,
+              )
+            }
+            if (isLegacyXlsFileName(data.fileName)) {
+              return jsonResponse(
+                {
+                  ok: false,
+                  errorCode: 'LEGACY_XLS_UNSUPPORTED',
+                  error: 'Định dạng .xls cũ không được hỗ trợ nạp vào Kho quy tắc.',
+                  recoveryHint:
+                    'Hãy mở tệp bằng Microsoft Excel hoặc Google Sheets, lưu lại dưới dạng .xlsx rồi tải lên lại.',
                 },
                 422,
               )
@@ -468,6 +637,18 @@ export function createTranslationRoutes(
                 targetLang: resolvedTargetLang,
                 role: resolvedRole,
                 format: inferTextFormat(data.fileName),
+                id: preservedId,
+                enabled: preservedEnabled,
+                actorEmail,
+              })
+            } else if (isXlsxFileName(data.fileName)) {
+              parsedDoc = parseXlsxRuleDocument(new Uint8Array(decoded), {
+                fileName: data.fileName ?? 'glossary.xlsx',
+                title: data.title,
+                sourceLang: resolvedSourceLang,
+                targetLang: resolvedTargetLang,
+                role: resolvedRole,
+                format: 'xlsx',
                 id: preservedId,
                 enabled: preservedEnabled,
                 actorEmail,
@@ -529,11 +710,103 @@ export function createTranslationRoutes(
           const docs = await ruleStore.listSummaries()
           return jsonResponse({
             ok: true,
+            action: existingDoc ? 'updated' : 'imported',
             doc: toRuleDocSummary(saved),
             docs,
           })
         } catch (err) {
           return mapUploadErrorToResponse(err)
+        }
+      },
+    },
+
+    // 4. POST /api/gaip-translation/rule-docs-update
+    {
+      path: API_ROUTES.RULE_DOCS_UPDATE,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      async fetch(request: Request): Promise<Response> {
+        if (request.method !== 'POST') {
+          return jsonResponse({ ok: false, error: 'Method not allowed' }, 405)
+        }
+        const actorEmail = extractActorEmail(request.headers)
+        const parsedBody = await readJsonBody(request)
+        if (!parsedBody.ok) return parsedBody.response
+
+        const validated = RuleDocUpdateRequestSchema.safeParse(parsedBody.data)
+        if (!validated.success) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              error: `Yêu cầu cập nhật không hợp lệ: ${formatZodError(validated.error)}`,
+            },
+            400,
+          )
+        }
+
+        try {
+          const existing = await ruleStore.getDoc(validated.data.id)
+          if (!existing) {
+            return jsonResponse(
+              {
+                ok: false,
+                errorCode: 'RULE_DOC_NOT_FOUND',
+                error: 'Không tìm thấy tài liệu quy tắc cần cập nhật.',
+              },
+              404,
+            )
+          }
+
+          const nextSourceLang = validated.data.sourceLang
+            ? normalizeLangCode(validated.data.sourceLang)
+            : existing.sourceLang
+          const nextTargetLang = validated.data.targetLang
+            ? normalizeLangCode(validated.data.targetLang)
+            : existing.targetLang
+
+          if (nextTargetLang === 'auto') {
+            return jsonResponse(
+              {
+                ok: false,
+                errorCode: 'INVALID_TARGET_LANG',
+                error:
+                  'Ngôn ngữ đích không thể là "auto". Hãy chọn ngôn ngữ cụ thể hoặc "all" (Dùng chung).',
+              },
+              400,
+            )
+          }
+
+          const updatedDoc = RuleDocumentSchema.parse({
+            ...existing,
+            title: validated.data.title ?? existing.title,
+            sourceLang: nextSourceLang,
+            targetLang: nextTargetLang,
+            role: validated.data.role ?? existing.role,
+            enabled:
+              typeof validated.data.enabled === 'boolean'
+                ? validated.data.enabled
+                : existing.enabled,
+            updatedBy: actorEmail,
+            updatedAt: new Date().toISOString(),
+          })
+
+          const saved = await ruleStore.upsertDoc(updatedDoc)
+          const docs = await ruleStore.listSummaries()
+          return jsonResponse({
+            ok: true,
+            doc: toRuleDocSummary(saved),
+            docs,
+          })
+        } catch (err) {
+          return jsonResponse(
+            {
+              ok: false,
+              errorCode: 'RULE_DOC_UPDATE_FAILED',
+              error: err instanceof Error ? err.message : String(err),
+            },
+            500,
+          )
         }
       },
     },

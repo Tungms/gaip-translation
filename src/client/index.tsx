@@ -23,6 +23,8 @@ export const CHAT_TOOLVIEW_KEYS = [
   TOOL_NAMES.TRANSLATE_URL,
   TOOL_NAMES.TRANSLATE_DOCX,
   TOOL_NAMES.EXPORT_DOCX,
+  TOOL_NAMES.IMPORT_RULE,
+  TOOL_NAMES.MANAGE_RULES,
 ] as const
 
 export {
@@ -35,10 +37,12 @@ export {
   fileToBase64,
   toggleRuleDoc,
   triggerDocxDownload,
+  updateRuleDoc,
   uploadRuleDoc,
 } from './api.ts'
 export {
   extractBlockFallbackText,
+  extractRuleToolPayload,
   extractTranslationPayload,
   formatBytes,
   formatDateTimeVi,
@@ -49,6 +53,7 @@ export {
   guessLangPairFromFileName,
   SOURCE_LANG_OPTIONS,
   TARGET_LANG_OPTIONS,
+  type RuleToolCardPayload,
 } from './format.ts'
 export {
   createTranslator,

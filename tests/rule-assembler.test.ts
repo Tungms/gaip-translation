@@ -218,4 +218,140 @@ PROMPT_RULE_MARKER: Luôn kiểm tra NOTES TO VERIFY.`,
     expect(ctx.systemInstructions).toContain('Sun World Ba Na Hills')
     expect(ctx.systemInstructions).toContain('Sunset Town')
   })
+
+  it('combines universal (all) rules with exact target rules in strict priority order and resolves multi-column glossaries', () => {
+    const universalRule = makeRuleDoc({
+      id: 'doc-universal',
+      title: 'General Rules',
+      fileName: 'general-rules.md',
+      sourceLang: 'auto',
+      targetLang: 'all',
+      markdown: '## 1. Universal Rule\nKeep original facts and NOTES TO VERIFY.',
+    })
+    const intlGlossary = makeRuleDoc({
+      id: 'doc-intl-glossary',
+      title: 'International Glossary',
+      fileName: 'international-glossary.md',
+      sourceLang: 'vi',
+      targetLang: 'all',
+      markdown: `## I. PHÚ QUỐC
+| Tiếng Việt | Tiếng Nga (RU) | Tiếng Trung Giản thể (ZH-Hans) | Tiếng Trung Phồn thể / Đài (ZH-Hant) | Tiếng Thái (TH) | Tiếng Ả Rập (AR) |
+| --- | --- | --- | --- | --- | --- |
+| Đảo Phú Quốc | Остров Фукуок | 富国岛 | 富國島 | เกาะฟูก๊วก | جزيرة فو كووك |
+| Hòn Thơm | Хон Том | 昆仑岛 | 昆侖島 | ฮ่อนถม | هون ثوم |
+| Bãi Kem | Пляж Кем | 白金灘 | — | หาดเก็ม | شاطئ كيم |
+| **Biển Đông** | Восточное море *(không dùng Южно-Китайское море)* | 东海 *(không dùng 南海)* | 東海 *(không dùng 南海)* | ทะเลตะวันออก *(không dùng ทะเลจีนใต้)* | البحر الشرقي *(không dùng بحر الصين الجنوبي)* |`,
+    })
+    const thGuide = makeRuleDoc({
+      id: 'doc-vi-th',
+      title: 'Thai Guide',
+      fileName: 'vi-th-guide.md',
+      sourceLang: 'vi',
+      targetLang: 'th',
+      markdown: `## 1. Thai Rules\nUse formal Thai.\n\n## 2. Glossary\n| Tiếng Việt | Tiếng Thái |\n| --- | --- |\n| Thị trấn Hoàng Hôn | เมืองซันเซ็ต |`,
+    })
+    const zhHansGuide = makeRuleDoc({
+      id: 'doc-vi-zh-hans',
+      title: 'Simplified Chinese Guide',
+      fileName: 'vi-zh-hans-guide.md',
+      sourceLang: 'vi',
+      targetLang: 'zh-hans',
+      markdown: `## 1. ZH-Hans Rules\nUse Simplified Chinese.\n\n## 2. Glossary\n| Tiếng Việt | Tiếng Trung Giản thể |\n| --- | --- |\n| Hòn Thơm | 香岛 |`,
+    })
+    const zhHantGuide = makeRuleDoc({
+      id: 'doc-vi-zh-hant',
+      title: 'Traditional Chinese Guide',
+      fileName: 'vi-zh-hant-guide.md',
+      sourceLang: 'vi',
+      targetLang: 'zh-hant',
+      markdown: `## 1. ZH-Hant Rules\nUse Traditional Chinese.\n\n## 2. Glossary\n| Tiếng Việt | Tiếng Trung Phồn thể |\n| --- | --- |\n| Hòn Thơm | 香島 |`,
+    })
+    const genericZhGuide = makeRuleDoc({
+      id: 'doc-vi-zh',
+      title: 'Generic Chinese Guide',
+      fileName: 'vi-zh-guide.md',
+      sourceLang: 'vi',
+      targetLang: 'zh',
+      markdown: '## 1. Generic ZH Rules\nShared Chinese conventions.',
+    })
+
+    const allDocs = [universalRule, intlGlossary, thGuide, zhHansGuide, zhHantGuide]
+    const sample = 'Du khách đến Đảo Phú Quốc, Thị trấn Hoàng Hôn, Hòn Thơm, Bãi Kem và ngắm Biển Đông.'
+
+    // 1. Thai: specific vi-th precedes universal docs, pulls TH column & TH-only avoid term
+    const ctxTh = assembleRuleContext(allDocs, {
+      targetLang: 'Tiếng Thái',
+      sourceLang: 'vi',
+      sourceText: sample,
+    })
+    expect(ctxTh.targetLang).toBe('th')
+    expect(ctxTh.appliedDocs.map((d) => d.id)).toEqual([
+      'doc-vi-th',
+      'doc-intl-glossary',
+      'doc-universal',
+    ])
+    expect(ctxTh.matchedTerms.find((t) => t.source === 'Thị trấn Hoàng Hôn')?.target).toBe('เมืองซันเซ็ต')
+    expect(ctxTh.matchedTerms.find((t) => t.source === 'Đảo Phú Quốc')?.target).toBe('เกาะฟูก๊วก')
+    expect(ctxTh.avoidTerms.map((a) => a.term)).toEqual(['ทะเลจีนใต้'])
+
+    // 2. ZH-Hans: matches zh-hans > generic zh > all; NEVER pulls zh-hant; specific Hòn Thơm (香岛) overrides universal (昆仑岛)
+    const ctxHans = assembleRuleContext([...allDocs, genericZhGuide], {
+      targetLang: 'zh-CN',
+      sourceLang: 'vi',
+      sourceText: sample,
+    })
+    expect(ctxHans.targetLang).toBe('zh-hans')
+    expect(ctxHans.appliedDocs.map((d) => d.id)).toEqual([
+      'doc-vi-zh-hans',
+      'doc-vi-zh',
+      'doc-intl-glossary',
+      'doc-universal',
+    ])
+    expect(ctxHans.appliedDocs.some((d) => d.id === 'doc-vi-zh-hant')).toBe(false)
+    expect(ctxHans.matchedTerms.filter((t) => t.source === 'Hòn Thơm').map((t) => t.target)).toEqual([
+      '香岛',
+    ])
+
+    // 3. ZH-Hant: matches zh-hant > generic zh > all; NEVER pulls zh-hans; Bãi Kem falls back from ZH-Hans with note
+    const ctxHant = assembleRuleContext([...allDocs, genericZhGuide], {
+      targetLang: 'zh-TW',
+      sourceLang: 'vi',
+      sourceText: sample,
+    })
+    expect(ctxHant.targetLang).toBe('zh-hant')
+    expect(ctxHant.appliedDocs.map((d) => d.id)).toEqual([
+      'doc-vi-zh-hant',
+      'doc-vi-zh',
+      'doc-intl-glossary',
+      'doc-universal',
+    ])
+    expect(ctxHant.appliedDocs.some((d) => d.id === 'doc-vi-zh-hans')).toBe(false)
+    expect(ctxHant.matchedTerms.filter((t) => t.source === 'Hòn Thơm').map((t) => t.target)).toEqual([
+      '香島',
+    ])
+    expect(ctxHant.matchedTerms.find((t) => t.source === 'Bãi Kem')?.target).toBe('白金灘')
+
+    // 4. Generic zh when generic zh exists -> prefers generic zh + all (no zh-hans / zh-hant)
+    const ctxZhWithGeneric = assembleRuleContext([...allDocs, genericZhGuide], {
+      targetLang: 'zh',
+      sourceLang: 'vi',
+    })
+    expect(ctxZhWithGeneric.appliedDocs.map((d) => d.id)).toEqual([
+      'doc-vi-zh',
+      'doc-intl-glossary',
+      'doc-universal',
+    ])
+
+    // 5. Generic zh when NO generic zh exists -> falls back to zh-hans + all (never zh-hant)
+    const ctxZhFallback = assembleRuleContext(allDocs, {
+      targetLang: 'zh',
+      sourceLang: 'vi',
+    })
+    expect(ctxZhFallback.appliedDocs.map((d) => d.id)).toEqual([
+      'doc-vi-zh-hans',
+      'doc-intl-glossary',
+      'doc-universal',
+    ])
+    expect(ctxZhFallback.appliedDocs.some((d) => d.id === 'doc-vi-zh-hant')).toBe(false)
+  })
 })

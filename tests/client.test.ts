@@ -193,8 +193,10 @@ describe('gaip-translation client entrypoint & slot registrations', () => {
       TOOL_NAMES.TRANSLATE_URL,
       TOOL_NAMES.TRANSLATE_DOCX,
       TOOL_NAMES.EXPORT_DOCX,
+      TOOL_NAMES.IMPORT_RULE,
+      TOOL_NAMES.MANAGE_RULES,
     ])
-    expect(CHAT_TOOLVIEW_KEYS).toHaveLength(4)
+    expect(CHAT_TOOLVIEW_KEYS).toHaveLength(6)
 
     const turnTailEntry = registrations.find((r) => r.meta.name === 'conversation.chat.turnTail')
     expect(turnTailEntry?.meta.id).toBe(TRANSLATION_TURN_TAIL_ID)
@@ -323,6 +325,13 @@ describe('formatting, language pair guessing & base64 helpers', () => {
     expect(formatLangPair('vi', 'en')).toBe('Việt → Anh')
     expect(formatLangPair('auto', 'ja')).toBe('Tự động → Nhật')
     expect(formatLangPair('vi', 'en', 'en')).toBe('Vietnamese → English')
+    expect(formatLangPair('auto', 'all')).toBe('Dùng chung')
+    expect(formatLangPair('vi', 'all')).toBe('Việt → Dùng chung')
+    expect(formatLangPair('vi', 'th')).toBe('Việt → Thái')
+    expect(formatLangPair('vi', 'hi')).toBe('Việt → Hindi')
+    expect(formatLangPair('vi', 'ar')).toBe('Việt → Ả Rập')
+    expect(formatLangPair('vi', 'zh-hans')).toBe('Việt → Trung (Giản thể)')
+    expect(formatLangPair('vi', 'zh-hant')).toBe('Việt → Trung (Phồn thể)')
   })
 
   it('guesses source and target language pairs from file names', () => {
@@ -337,6 +346,34 @@ describe('formatting, language pair guessing & base64 helpers', () => {
     expect(guessLangPairFromFileName('Anh_Viet_Press.txt')).toEqual({
       sourceLang: 'en',
       targetLang: 'vi',
+    })
+    expect(guessLangPairFromFileName('vi-zh-hans-guide.md')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'zh-hans',
+    })
+    expect(guessLangPairFromFileName('vi-zh-hant-guide.md')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'zh-hant',
+    })
+    expect(guessLangPairFromFileName('vi-th-guide.md')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'th',
+    })
+    expect(guessLangPairFromFileName('vi-hi-guide.md')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'hi',
+    })
+    expect(guessLangPairFromFileName('vi-ar-guide.md')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'ar',
+    })
+    expect(guessLangPairFromFileName('general-rules.md')).toEqual({
+      sourceLang: 'auto',
+      targetLang: 'all',
+    })
+    expect(guessLangPairFromFileName('international-glossary.xlsx')).toEqual({
+      sourceLang: 'vi',
+      targetLang: 'all',
     })
     expect(guessLangPairFromFileName('general-notes.md')).toBeNull()
   })
@@ -369,6 +406,10 @@ describe('TranslationDashboard & DocViewerModal SSR', () => {
     expect(html).toContain('Kho quy tắc dịch')
     expect(html).toContain('Làm mới')
     expect(html).toContain('Nạp link')
+    expect(html).toContain('Chọn tệp')
+    expect(html).toContain('Chọn thư mục')
+    expect(html).toContain('accept=".docx,.md,.txt,.xlsx,.zip"')
+    expect(html).toContain('multiple=""')
     // Header must not render redundant backend or actor email pills
     expect(html).not.toContain('Cục bộ · Storage')
     expect(html).not.toContain('Cloud Run · Firestore')
@@ -407,6 +448,7 @@ describe('TranslationDashboard & DocViewerModal SSR', () => {
     expect(html).toContain('12 mục · 35 bảng · 410 thuật ngữ')
     expect(html).toContain('14/12/2026')
     expect(html).toContain('Xem nội dung')
+    expect(html).toContain('Sửa cặp ngôn ngữ')
     expect(html).toContain('Thay bản mới')
     expect(html).toContain('Xóa')
     expect(html).not.toContain('role="tablist"')
@@ -568,6 +610,61 @@ describe('extractTranslationPayload & TranslationToolCard rendering', () => {
     )
     expect(errorHtml).toContain('GDOCS_PRIVATE')
     expect(errorHtml).toContain('Anyone with the link')
+
+    const importCardHtml = renderToStaticMarkup(
+      React.createElement(TranslationToolCard, {
+        phase: 'result',
+        toolName: TOOL_NAMES.IMPORT_RULE,
+        block: {
+          content: JSON.stringify({
+            ok: true,
+            action: 'import',
+            imported: [
+              {
+                status: 'imported',
+                docId: 'doc-th',
+                title: 'Vietnamese to Thai Guide',
+                fileName: 'vi-th-guide.md',
+                format: 'md',
+                sourceLang: 'vi',
+                targetLang: 'th',
+                role: 'rule',
+                enabled: true,
+                sectionsCount: 2,
+                tablesCount: 5,
+                glossaryCount: 80,
+                detectedModes: [],
+              },
+            ],
+            updated: [],
+            skipped: [{ fileName: 'SKILL.md', reason: 'Skipped' }],
+            failed: [],
+            warnings: [],
+          }),
+        },
+      }),
+    )
+    expect(importCardHtml).toContain('data-gaip-tr-card="rule-import"')
+    expect(importCardHtml).toContain('Vietnamese to Thai Guide')
+    expect(importCardHtml).toContain('Việt → Thái')
+
+    const manageListHtml = renderToStaticMarkup(
+      React.createElement(TranslationToolCard, {
+        phase: 'result',
+        toolName: TOOL_NAMES.MANAGE_RULES,
+        block: {
+          content: JSON.stringify({
+            ok: true,
+            action: 'list',
+            totalCount: 1,
+            enabledCount: 1,
+            docs: [SAMPLE_GUIDE_SUMMARY],
+          }),
+        },
+      }),
+    )
+    expect(manageListHtml).toContain('data-gaip-tr-card="rule-manage"')
+    expect(manageListHtml).toContain('1 tài liệu trong kho (1 đang bật)')
   })
 })
 
