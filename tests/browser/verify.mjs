@@ -40,7 +40,7 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   await page.goto(`http://127.0.0.1:${server.address().port}/`)
   await page.getByRole('button', { name: 'Tích hợp' }).click()
-  await page.getByText('Chưa kết nối:', { exact: false }).waitFor()
+  await page.getByText('Chưa cấu hình', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Chấm điểm với Grammarly' }).click()
   await page.getByRole('alert').getByText('Chưa kết nối:', { exact: false }).waitFor()
   assert.equal(calls.length, 0, 'no provider calls while disabled')

@@ -621,16 +621,24 @@ export function TranslationDashboard({
           </div>
         </header>
 
-        <nav aria-label={t('grammarly.tab')}>
-          <button type="button" className="gaip-tr-btn gaip-tr-btn-sm" aria-pressed={tab === 'rules'} onClick={() => setTab('rules')}>{t('grammarly.rules')}</button>{' '}
-          <button type="button" className="gaip-tr-btn gaip-tr-btn-sm" aria-pressed={tab === 'integrations'} onClick={() => setTab('integrations')}>{t('grammarly.tab')}</button>
+        <nav className="gaip-tr-nav" aria-label={t('grammarly.navigation')}>
+          <button type="button" className="gaip-tr-nav-item" aria-current={tab === 'rules' ? 'page' : undefined} onClick={() => setTab('rules')}>{t('grammarly.rules')}</button>{' '}
+          <button type="button" className="gaip-tr-nav-item" aria-current={tab === 'integrations' ? 'page' : undefined} onClick={() => setTab('integrations')}>{t('grammarly.tab')}</button>
         </nav>
         {tab === 'integrations' ? <section className="gaip-tr-section">
-          <h2>{t('grammarly.title')}</h2><p>{t('grammarly.intro')}</p>
-          <p role="status">{grammarly === 'loading' ? t('grammarly.loading') : t(grammarly === 'configured' ? 'grammarly.connected' : grammarly === 'disconnected' ? 'grammarly.disconnected' : 'grammarly.unknown')}</p>
+          <div className="gaip-tr-integration-heading"><div><h2>{t("grammarly.title")}</h2><p>{t("grammarly.intro")}</p></div>
+          <span className="gaip-tr-status" role="status">{grammarly === "loading" ? t("grammarly.checking") : t(grammarly === "configured" ? "grammarly.connected" : grammarly === "disconnected" ? "grammarly.statusDisconnected" : "grammarly.unknown")}</span></div>
+          <p>{t("grammarly.statusNote")}</p>
+          <details className="gaip-tr-guidance"><summary>{t("grammarly.setup")}</summary>
+            <p>{t("grammarly.contactAdmin")}</p><h3>{t("grammarly.adminTitle")}</h3>
+            <ol><li>{t("grammarly.stepCredentials")}</li><li>{t("grammarly.stepSecrets")}</li><li>{t("grammarly.stepEnable")}</li><li>{t("grammarly.stepTest")}</li></ol>
+            <p>{t("grammarly.noSecrets")}</p>
+            <a href="https://developer.grammarly.com/writing-score-api.html" target="_blank" rel="noopener noreferrer">{t("grammarly.docs")}</a>
+          </details>
         </section> : <>
+        <div className="gaip-tr-jump-links"><a href="#gaip-tr-import">{t("navigation.add")}</a><a href="#gaip-tr-library">{t("navigation.library")}</a></div>
         {/* Prominent Dropzone + Google Docs Link Row */}
-        <section className="gaip-tr-section gaip-tr-panel-anim" data-gaip-tr-dropzone="section">
+        <section className="gaip-tr-section gaip-tr-panel-anim" id="gaip-tr-import" data-gaip-tr-dropzone="section">
           <input
             ref={fileInputRef}
             type="file"
@@ -949,7 +957,7 @@ export function TranslationDashboard({
         </section>
 
         {/* Rule Documents List */}
-        <section className="gaip-tr-section gaip-tr-panel-anim" data-gaip-tr-list="section">
+        <section className="gaip-tr-section gaip-tr-panel-anim" id="gaip-tr-library" data-gaip-tr-list="section">
           <div className="gaip-tr-list-toolbar">
             <div className="gaip-tr-chips" role="group" aria-label={t('list.title')}>
               <button

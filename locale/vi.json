@@ -8,7 +8,7 @@
   },
   "header": {
     "title": "Kho quy tắc dịch",
-    "subtitle": "Kéo-thả nhiều tệp quy tắc (.docx, .md, .txt, .xlsx, .zip), chọn cả thư mục hoặc dán link Google Docs để tự động áp dụng cho mọi ngôn ngữ trong mọi cuộc chat trên GenAI Platform."
+    "subtitle": "Quản lý quy tắc dịch và tích hợp."
   },
   "dropzone": {
     "title": "Kéo-thả một hoặc nhiều tệp quy tắc (.docx, .md, .txt, .xlsx, .zip) vào đây",
@@ -156,6 +156,23 @@
     "noScore": "Grammarly không trả điểm cho tài liệu này.",
     "access": "Grammarly từ chối quyền truy cập; hãy kiểm tra quyền OAuth.",
     "unavailable": "Tệp dịch đã hết hạn; hãy dịch lại để chấm điểm.",
-    "tooLarge": "Tài liệu vượt giới hạn 4 MB của Grammarly."
+    "tooLarge": "Tài liệu vượt giới hạn 4 MB của Grammarly.",
+    "navigation": "Điều hướng dịch thuật",
+    "checking": "Đang kiểm tra trạng thái…",
+    "statusNote": "Đã cấu hình chỉ cho biết máy chủ có thiết lập; chưa xác minh thông tin xác thực hoặc quyền truy cập API.",
+    "setup": "Hướng dẫn thiết lập và kiểm tra",
+    "contactAdmin": "Liên hệ quản trị viên để thiết lập Grammarly. Bạn không cần cung cấp thông tin xác thực.",
+    "adminTitle": "Dành cho quản trị viên",
+    "stepCredentials": "Xác nhận tổ chức Grammarly Enterprise hoặc Education có quyền dùng Writing Score API. Trong Grammarly Admin panel, mở Organization → OAuth 2.0 credentials và yêu cầu quyền scores-api:read và scores-api:write.",
+    "stepSecrets": "Cung cấp GRAMMARLY_CLIENT_ID và GRAMMARLY_CLIENT_SECRET qua cơ chế quản lý secret của máy chủ.",
+    "stepEnable": "Bật grammarlyEnabled trong cấu hình plugin và khởi động lại plugin.",
+    "stepTest": "Dịch một đoạn tiếng Anh ít nhất 30 từ, sau đó chọn Chấm điểm với Grammarly trong kết quả dịch. Điểm do Grammarly trả về xác nhận phép thử; kiểm tra quyền nếu thất bại.",
+    "noSecrets": "Không gửi thông tin xác thực qua chat hoặc commit vào mã nguồn.",
+    "docs": "Tài liệu Grammarly Writing Score API",
+    "statusDisconnected": "Chưa cấu hình"
+  },
+  "navigation": {
+    "add": "Thêm hoặc nhập quy tắc",
+    "library": "Thư viện quy tắc"
   }
 }

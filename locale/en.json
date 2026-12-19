@@ -8,7 +8,7 @@
   },
   "header": {
     "title": "Translation Rule Store",
-    "subtitle": "Drag and drop multiple rule files (.docx, .md, .txt, .xlsx, .zip), pick a folder, or paste a public Google Docs link to apply rules across every language in every chat on GenAI Platform."
+    "subtitle": "Manage translation rules and integrations."
   },
   "dropzone": {
     "title": "Drop one or more rule documents (.docx, .md, .txt, .xlsx, .zip) here",
@@ -156,6 +156,23 @@
     "noScore": "Grammarly did not return a score for this document.",
     "access": "Grammarly denied access; check the OAuth permissions.",
     "unavailable": "The translated file has expired; translate it again to score it.",
-    "tooLarge": "The document exceeds Grammarly’s 4 MB limit."
+    "tooLarge": "The document exceeds Grammarly’s 4 MB limit.",
+    "navigation": "Translation navigation",
+    "checking": "Checking status…",
+    "statusNote": "Configured means server settings are present; it does not verify credentials or API access.",
+    "setup": "Setup and testing guidance",
+    "contactAdmin": "Ask your administrator to set up Grammarly. No credentials are needed from you.",
+    "adminTitle": "For administrators",
+    "stepCredentials": "Confirm your Grammarly Enterprise or Education organization has Writing Score API access. In Grammarly Admin panel, open Organization → OAuth 2.0 credentials and request scores-api:read and scores-api:write.",
+    "stepSecrets": "Provide GRAMMARLY_CLIENT_ID and GRAMMARLY_CLIENT_SECRET using the server environment’s secret mechanism.",
+    "stepEnable": "Enable grammarlyEnabled in the plugin configuration and restart the plugin.",
+    "stepTest": "Translate an English text of at least 30 words, then select Score with Grammarly in the translation result. A provider score confirms the test; check permissions if it fails.",
+    "noSecrets": "Never share credentials in chat or commit them to source control.",
+    "docs": "Grammarly Writing Score API documentation",
+    "statusDisconnected": "Not configured"
+  },
+  "navigation": {
+    "add": "Add or import rules",
+    "library": "Rule library"
   }
 }
