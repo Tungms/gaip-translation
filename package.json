@@ -1,6 +1,6 @@
 {
   "name": "@sungroup/gaip-translation",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Plugin Dịch thuật theo Quy tắc & Xử lý tài liệu .docx cho GenAI Platform — Kho quy tắc đa ngôn ngữ kéo-thả nhiều tệp/thư mục (.docx/.md/.txt/.xlsx/.zip/Google Docs), nạp & quản lý quy tắc trực tiếp qua chat, dịch giữ nguyên định dạng & hình ảnh OOXML.",
   "type": "module",
   "main": "lib/index.js",
@@ -51,7 +51,8 @@
     "build:host": "tsdown",
     "build:client": "node scripts/build-client.mjs",
     "build": "pnpm run build:host && pnpm run build:client",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "pnpm run build && node tests/browser/verify.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.2.0-alpha.3",
@@ -106,6 +107,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "esbuild": "^0.25.0",
+    "playwright": "1.61.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tsdown": "^0.16.0",

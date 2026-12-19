@@ -556,7 +556,7 @@ describe('End-to-End Integration v0.2.0 (4 Input Flows, Real 2-File .docx, Hot-R
 
       await applyHostPlugin(mockCtx as never, { storageMode: 'local' })
       expect(domainOpen).toBe(true)
-      expect(registeredRoutes).toHaveLength(8)
+      expect(registeredRoutes).toHaveLength(10)
       expect(registeredTools).toHaveLength(7)
       expect(skillRegistered).toBe(true)
 

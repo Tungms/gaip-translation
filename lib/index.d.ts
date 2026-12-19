@@ -28,6 +28,8 @@ declare const API_ROUTES: {
   readonly RULE_DOCS_DELETE: "/api/gaip-translation/rule-docs-delete";
   readonly EXPORT_DOCX: "/api/gaip-translation/export-docx";
   readonly DOWNLOAD: "/api/gaip-translation/download";
+  readonly GRAMMARLY_STATUS: "/api/gaip-translation/grammarly-status";
+  readonly GRAMMARLY_SCORE: "/api/gaip-translation/grammarly-score";
 };
 type ApiRoute = (typeof API_ROUTES)[keyof typeof API_ROUTES];
 declare const RuleDocRoleSchema: z.ZodEnum<{
@@ -355,6 +357,7 @@ interface TempDocxMetadata {
 }
 type RuleStoreBackendKind = 'firestore' | 'local';
 interface PluginConfig {
+  grammarlyEnabled?: boolean;
   storageMode?: 'auto' | 'firestore' | 'local';
   gcpProjectId?: string;
   firestoreDatabase?: string;
@@ -525,7 +528,7 @@ interface ConnectionContextLike {
     readonly fetch: HostConnectionFetchLike;
   };
 }
-declare const TRANSLATION_ROUTE_PATHS: readonly ["/api/gaip-translation/rule-docs", "/api/gaip-translation/rule-docs-detail", "/api/gaip-translation/rule-docs-upload", "/api/gaip-translation/rule-docs-update", "/api/gaip-translation/rule-docs-toggle", "/api/gaip-translation/rule-docs-delete", "/api/gaip-translation/export-docx", "/api/gaip-translation/download"];
+declare const TRANSLATION_ROUTE_PATHS: readonly ["/api/gaip-translation/grammarly-status", "/api/gaip-translation/grammarly-score", "/api/gaip-translation/rule-docs", "/api/gaip-translation/rule-docs-detail", "/api/gaip-translation/rule-docs-upload", "/api/gaip-translation/rule-docs-update", "/api/gaip-translation/rule-docs-toggle", "/api/gaip-translation/rule-docs-delete", "/api/gaip-translation/export-docx", "/api/gaip-translation/download"];
 /**
  * Extracts the authenticated actor email from IAP or OAuth2 proxy headers,
  * falling back to `'local-user'` on Desktop or unauthenticated local setups.
@@ -541,6 +544,7 @@ interface TranslationRoutesDeps {
   tempStore: TempDocxStore;
   fetchImpl?: typeof fetch;
   lookup?: DnsLookupFn;
+  grammarlyEnabled?: boolean;
 }
 /**
  * Creates the 7 exact-path HTTP route definitions for `@sungroup/gaip-translation` v0.2.0.

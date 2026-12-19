@@ -1,3 +1,4 @@
+import { grammarlyStatus } from '../api.ts'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   PANEL_ID,
@@ -80,6 +81,15 @@ export function TranslationDashboard({
 }: TranslationDashboardProps): React.ReactElement {
   const { locale, t } = useTranslator(ctx)
 
+  const [tab, setTab] = useState<'rules' | 'integrations'>('rules')
+  const [grammarly, setGrammarly] = useState<'loading' | 'configured' | 'disconnected' | 'error'>('loading')
+  useEffect(() => {
+    if (tab !== 'integrations') return
+    let active = true
+    setGrammarly('loading')
+    void grammarlyStatus().then((status) => { if (active) setGrammarly(status.configured ? 'configured' : 'disconnected') }, () => { if (active) setGrammarly('error') })
+    return () => { active = false }
+  }, [tab])
   const [docs, setDocs] = useState<RuleDocSummary[]>(initialDocs ?? [])
   const [loading, setLoading] = useState(!skipInitialFetch && !initialDocs)
   const [banner, setBanner] = useState<BannerState | null>(null)
@@ -611,6 +621,14 @@ export function TranslationDashboard({
           </div>
         </header>
 
+        <nav aria-label={t('grammarly.tab')}>
+          <button type="button" className="gaip-tr-btn gaip-tr-btn-sm" aria-pressed={tab === 'rules'} onClick={() => setTab('rules')}>{t('grammarly.rules')}</button>{' '}
+          <button type="button" className="gaip-tr-btn gaip-tr-btn-sm" aria-pressed={tab === 'integrations'} onClick={() => setTab('integrations')}>{t('grammarly.tab')}</button>
+        </nav>
+        {tab === 'integrations' ? <section className="gaip-tr-section">
+          <h2>{t('grammarly.title')}</h2><p>{t('grammarly.intro')}</p>
+          <p role="status">{grammarly === 'loading' ? t('grammarly.loading') : t(grammarly === 'configured' ? 'grammarly.connected' : grammarly === 'disconnected' ? 'grammarly.disconnected' : 'grammarly.unknown')}</p>
+        </section> : <>
         {/* Prominent Dropzone + Google Docs Link Row */}
         <section className="gaip-tr-section gaip-tr-panel-anim" data-gaip-tr-dropzone="section">
           <input
@@ -1197,6 +1215,7 @@ export function TranslationDashboard({
             </div>
           )}
         </section>
+        </>}
       </div>
 
       {/* Document Content Viewer Modal */}

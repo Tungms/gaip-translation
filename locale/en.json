@@ -138,5 +138,24 @@
     "deleteFailed": "Failed to delete document.",
     "downloadFailed": "Failed to download .docx.",
     "exportFailed": "Failed to export .docx."
+  },
+  "grammarly": {
+    "rules": "Rules",
+    "tab": "Integrations",
+    "title": "Grammarly Writing Score",
+    "intro": "Your translation is sent to Grammarly only when you select Score. Only English is enabled; Grammarly has not published a language list for this API.",
+    "connected": "Configured",
+    "disconnected": "Not connected: an administrator must enable the integration and configure OAuth on the server.",
+    "unknown": "Could not check the connection.",
+    "score": "Score with Grammarly",
+    "loading": "Scoring…",
+    "result": "Grammarly score: {score}/100",
+    "unsupported": "Only English translations can currently be scored.",
+    "error": "Could not score this translation. Try again or contact an administrator.",
+    "short": "Grammarly needs at least 30 words to return a score.",
+    "noScore": "Grammarly did not return a score for this document.",
+    "access": "Grammarly denied access; check the OAuth permissions.",
+    "unavailable": "The translated file has expired; translate it again to score it.",
+    "tooLarge": "The document exceeds Grammarly’s 4 MB limit."
   }
 }
