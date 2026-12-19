@@ -637,7 +637,7 @@ export function TranslationDashboard({
             <a href="https://developer.grammarly.com/writing-score-api.html" target="_blank" rel="noopener noreferrer">{t("grammarly.docs")}</a>
           </details>
         </section> : <>
-        <div className="gaip-tr-jump-links"><a href="#gaip-tr-import">{t("navigation.add")}</a><a href="#gaip-tr-library">{t("navigation.library")}</a></div>
+        <details className="gaip-tr-import-disclosure"><summary>{t("navigation.add")}</summary>
         {/* Prominent Dropzone + Google Docs Link Row */}
         <section className="gaip-tr-section gaip-tr-panel-anim" id="gaip-tr-import" data-gaip-tr-dropzone="section">
           <input
@@ -957,8 +957,11 @@ export function TranslationDashboard({
           ) : null}
         </section>
 
+        </details>
+
         {/* Rule Documents List */}
         <section className="gaip-tr-section gaip-tr-panel-anim" id="gaip-tr-library" data-gaip-tr-list="section">
+          <h2 className="gaip-tr-library-title">{t("list.title")}</h2>
           <div className="gaip-tr-list-toolbar">
             <div className="gaip-tr-chips" role="group" aria-label={t('list.title')}>
               <button

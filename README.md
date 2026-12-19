@@ -52,3 +52,5 @@ Quản trị viên có thể bật `grammarlyEnabled: true` trong cấu hình pl
 Tài liệu Writing Score API chưa công bố danh sách ngôn ngữ. Để tránh hứa hỗ trợ chưa được xác minh, tích hợp hiện chỉ cho phép ngôn ngữ đích tiếng Anh; đây là giới hạn của ứng dụng, không phải tuyên bố về tất cả ngôn ngữ Grammarly hỗ trợ. Cần xác minh trực tiếp với Grammarly trước khi mở rộng. Điểm là kết quả nhà cung cấp và không được lưu vào phiên; tệp tạm đã hết hạn cần được dịch lại.
 
 Kiểm thử fixture giao diện bằng Chromium: `pnpm exec playwright install chromium` rồi `pnpm run test:browser`. Fixture dùng các component và route plugin với provider mock cục bộ; nó không thay thế kiểm thử trên host GenAI Platform.
+
+The rule library is visible on the Rules page; expand the import control to add files, folders, or Google Docs. The document reader wraps section titles and scrolls the table of contents on narrow screens.

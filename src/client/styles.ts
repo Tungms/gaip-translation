@@ -111,7 +111,7 @@ html[data-sg-style-dark] .gaip-tr-card,
   background: var(--gaip-tr-bg);
   font-size: 13px;
   line-height: 1.5;
-  padding: 18px 24px 36px calc(max(24px, var(--dsh-frame-leading-clearance, 24px)));
+  padding: 16px 24px 32px calc(max(24px, var(--dsh-frame-leading-clearance, 24px)));
 }
 
 .gaip-tr-root *,
@@ -124,7 +124,7 @@ html[data-sg-style-dark] .gaip-tr-card,
 }
 
 .gaip-tr-container {
-  max-width: 1120px;
+  max-width: 1360px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -172,8 +172,10 @@ html[data-sg-style-dark] .gaip-tr-card,
 .gaip-tr-nav-item { appearance: none; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--gaip-tr-muted); padding: 10px 12px; font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .gaip-tr-nav-item[aria-current] { color: var(--gaip-tr-fg); border-bottom-color: currentColor; }
 .gaip-tr-nav-item:focus-visible, .gaip-tr-guidance summary:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
-.gaip-tr-jump-links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
-.gaip-tr-jump-links a { color: inherit; }
+.gaip-tr-import-disclosure > summary { cursor: pointer; width: fit-content; padding: 8px 14px; border: 1px solid var(--gaip-tr-accent-border); border-radius: var(--gaip-tr-radius-sm); background: var(--gaip-tr-accent-bg); color: var(--gaip-tr-accent); font-weight: 500; }
+.gaip-tr-import-disclosure > summary:focus-visible { outline: 2px solid var(--gaip-tr-accent); outline-offset: 2px; }
+.gaip-tr-import-disclosure[open] > summary { margin-bottom: 12px; }
+.gaip-tr-library-title { margin: 0 0 12px; font-size: 16px; font-weight: 500; }
 .gaip-tr-integration-heading { display: flex; justify-content: space-between; align-items: start; flex-wrap: wrap; gap: 12px; }
 .gaip-tr-integration-heading h2 { margin: 0; font-size: 16px; }
 .gaip-tr-status { border: 1px solid var(--gaip-tr-border); border-radius: 999px; padding: 4px 10px; font-size: 12px; }
@@ -686,6 +688,7 @@ html[data-sg-style-dark] .gaip-tr-card,
   font-size: 12px;
   color: var(--gaip-tr-muted);
   padding-left: 42px;
+  overflow-wrap: anywhere;
 }
 
 .gaip-tr-doc-actions {
@@ -693,7 +696,8 @@ html[data-sg-style-dark] .gaip-tr-card,
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gaip-tr-inline-confirm {
@@ -842,6 +846,7 @@ html[data-sg-style-dark] .gaip-tr-card,
 @media (max-width: 780px) {
   .gaip-tr-viewer-body {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, auto) minmax(0, 1fr);
   }
   .gaip-tr-viewer-toc {
     max-height: 150px;
@@ -895,11 +900,17 @@ html[data-sg-style-dark] .gaip-tr-card,
 }
 
 .gaip-tr-toc-heading {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
+.gaip-tr-toc-item { flex: 0 0 auto; flex-wrap: wrap; align-items: flex-start; }
+.gaip-tr-viewer-toc-title { flex: 0 0 auto; }
+.gaip-tr-viewer-header { max-height: 30%; overflow-y: auto; }
+.gaip-tr-toc-item .gaip-tr-badge { flex: 0 1 auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gaip-tr-modal-title, .gaip-tr-viewer-header .gaip-tr-muted { overflow-wrap: anywhere; min-width: 0; }
+.gaip-tr-viewer-header { min-width: 0; }
+.gaip-tr-viewer-header > button { flex-shrink: 0; }
 
 .gaip-tr-viewer-content {
   border: 1px solid var(--gaip-tr-border);
