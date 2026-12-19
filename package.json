@@ -1,6 +1,6 @@
 {
   "name": "@sungroup/gaip-translation",
-  "version": "0.3.1",
+  "version": "0.3.3",
   "description": "Plugin Dịch thuật theo Quy tắc & Xử lý tài liệu .docx cho GenAI Platform — Kho quy tắc đa ngôn ngữ kéo-thả nhiều tệp/thư mục (.docx/.md/.txt/.xlsx/.zip/Google Docs), nạp & quản lý quy tắc trực tiếp qua chat, dịch giữ nguyên định dạng & hình ảnh OOXML.",
   "type": "module",
   "main": "lib/index.js",
