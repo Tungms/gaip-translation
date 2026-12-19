@@ -51,7 +51,8 @@
     "build:host": "tsdown",
     "build:client": "node scripts/build-client.mjs",
     "build": "pnpm run build:host && pnpm run build:client",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:browser": "pnpm run build && node tests/browser/verify.mjs"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.2.0-alpha.3",
@@ -106,6 +107,7 @@
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "esbuild": "^0.25.0",
+    "playwright": "1.61.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "tsdown": "^0.16.0",
