@@ -404,6 +404,8 @@ describe('TranslationDashboard & DocViewerModal SSR', () => {
     expect(html).toContain('data-gaip-tr-dropzone="section"')
     expect(html).toContain('data-gaip-tr-empty="store"')
     expect(html).toContain('Kho quy tắc dịch')
+    expect(html).toContain('<details class="gaip-tr-import-disclosure"')
+    expect(html).not.toContain('gaip-tr-jump-links')
     expect(html).toContain('Làm mới')
     expect(html).toContain('Nạp link')
     expect(html).toContain('Chọn tệp')
