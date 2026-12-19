@@ -3,6 +3,7 @@
     - id: gaip-translation
       name: '@sungroup/gaip-translation'
       config:
+        grammarlyEnabled: false
         storageMode: 'auto'
         gcpProjectId: ''
         firestoreDatabase: '(default)'

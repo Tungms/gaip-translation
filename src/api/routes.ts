@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { GrammarlyError, scoreWithGrammarly } from './grammarly.ts'
 import { buildDocxFromMarkdown, suggestDocxFileName } from '../docx/index.ts'
 import {
   DEFAULT_MAX_BYTES,
@@ -49,6 +50,8 @@ export interface ConnectionContextLike {
 }
 
 export const TRANSLATION_ROUTE_PATHS = [
+  API_ROUTES.GRAMMARLY_STATUS,
+  API_ROUTES.GRAMMARLY_SCORE,
   API_ROUTES.RULE_DOCS,
   API_ROUTES.RULE_DOCS_DETAIL,
   API_ROUTES.RULE_DOCS_UPLOAD,
@@ -317,6 +320,7 @@ export interface TranslationRoutesDeps {
   tempStore: TempDocxStore
   fetchImpl?: typeof fetch
   lookup?: DnsLookupFn
+  grammarlyEnabled?: boolean
 }
 
 /**
@@ -327,7 +331,48 @@ export function createTranslationRoutes(
 ): ConnectionFetchRoute[] {
   const { ruleStore, tempStore, fetchImpl, lookup } = deps
 
+  const credentials = deps.grammarlyEnabled && process.env.GRAMMARLY_CLIENT_ID && process.env.GRAMMARLY_CLIENT_SECRET
+    ? { clientId: process.env.GRAMMARLY_CLIENT_ID, clientSecret: process.env.GRAMMARLY_CLIENT_SECRET }
+    : null
+
   return [
+    {
+      path: API_ROUTES.GRAMMARLY_STATUS, methods: ['GET'], requestBody: 'buffered',
+      async fetch(): Promise<Response> { return jsonResponse({ ok: true, configured: !!credentials }) },
+    },
+    {
+      path: API_ROUTES.GRAMMARLY_SCORE, methods: ['POST'], requestBody: 'buffered',
+      async fetch(request: Request): Promise<Response> {
+        if (!credentials) return jsonResponse({ ok: false, errorCode: 'NOT_CONNECTED' }, 503)
+        const body = await readJsonBody(request)
+        if (!body.ok) return body.response
+        const schema = z.object({ targetLang: z.string().max(16), text: z.string().max(100000).optional(), downloadId: z.string().max(100).optional() })
+        const input = schema.safeParse(body.data)
+        if (!input.success) return jsonResponse({ ok: false, errorCode: 'INVALID_INPUT' }, 400)
+        if (!/^en(?:-|$)/i.test(input.data.targetLang)) return jsonResponse({ ok: false, errorCode: 'UNSUPPORTED_LANGUAGE' }, 400)
+        let document: Uint8Array
+        let filename: 'translation.txt' | 'translation.docx'
+        if (input.data.downloadId) {
+          const found = await tempStore.get(input.data.downloadId)
+          if (!found) return jsonResponse({ ok: false, errorCode: 'DOCUMENT_UNAVAILABLE' }, 404)
+          document = found.buffer
+          filename = 'translation.docx'
+        } else {
+          const text = input.data.text?.trim() ?? ''
+          if (!text || text.split(/\s+/u).length < 30) return jsonResponse({ ok: false, errorCode: 'TEXT_TOO_SHORT' }, 400)
+          document = Buffer.from(text, 'utf8')
+          filename = 'translation.txt'
+        }
+        if (document.byteLength > 4194304) return jsonResponse({ ok: false, errorCode: 'DOCUMENT_TOO_LARGE' }, 400)
+        try {
+          const score = await scoreWithGrammarly(credentials, document, filename, request.signal, fetchImpl)
+          return jsonResponse({ ok: true, score })
+        } catch (error) {
+          const code = error instanceof GrammarlyError ? error.code : 'PROVIDER_ERROR'
+          return jsonResponse({ ok: false, errorCode: code }, 502)
+        }
+      },
+    },
     // 1. GET /api/gaip-translation/rule-docs
     {
       path: API_ROUTES.RULE_DOCS,

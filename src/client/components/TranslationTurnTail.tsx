@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { exportDocxOnDemand, triggerDocxDownload } from '../api.ts'
+import { ClientApiError, exportDocxOnDemand, scoreTranslation, triggerDocxDownload } from '../api.ts'
 import { formatLangPair } from '../format.ts'
 import { useTranslator } from '../i18n.ts'
 import {
@@ -44,6 +44,9 @@ function TranslationTurnTailRow({
   ctx?: ClientContext
 }): React.ReactElement {
   const { locale, t } = useTranslator(ctx)
+  const [scoreBusy, setScoreBusy] = useState(false)
+  const [score, setScore] = useState<number | null>(null)
+  const [scoreError, setScoreError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [exportedDocx, setExportedDocx] = useState<{
@@ -59,6 +62,25 @@ function TranslationTurnTailRow({
   const notesCount = Array.isArray(payload.notesToVerify)
     ? payload.notesToVerify.filter((n) => typeof n === 'string' && n.trim().length > 0).length
     : 0
+
+  const supported = /^en(?:-|$)/i.test(payload.targetLang)
+  const handleScore = async () => {
+    if ((payload.sourceType === 'docx' || payload.sourceType === 'gdocs') && !payload.downloadId) {
+      setScoreError(t('grammarly.unavailable'))
+      return
+    }
+    setScoreBusy(true)
+    setScoreError(null)
+    setScore(null)
+    try {
+      const result = await scoreTranslation({ targetLang: payload.targetLang, ...(payload.sourceType === 'docx' || payload.sourceType === 'gdocs' ? { downloadId: payload.downloadId } : { text: payload.translatedText }) })
+      setScore(result.score)
+    } catch (err) {
+      const code = err instanceof ClientApiError ? err.code : ''
+      const keys: Record<string, string> = { NOT_CONNECTED: 'disconnected', UNSUPPORTED_LANGUAGE: 'unsupported', TEXT_TOO_SHORT: 'short', NO_SCORE: 'noScore', PROVIDER_ACCESS: 'access', DOCUMENT_UNAVAILABLE: 'unavailable', DOCUMENT_TOO_LARGE: 'tooLarge' }
+      setScoreError(t(`grammarly.${keys[code] ?? 'error'}`))
+    } finally { setScoreBusy(false) }
+  }
 
   const handleDownload = async () => {
     if (!activeDownloadId) return
@@ -123,6 +145,9 @@ function TranslationTurnTailRow({
         </div>
 
         <div className="gaip-tr-download-bar-actions">
+          <button type="button" className="gaip-tr-btn gaip-tr-btn-sm" disabled={scoreBusy || !supported} title={!supported ? t('grammarly.unsupported') : t('grammarly.intro')} onClick={() => { void handleScore() }}>
+            {scoreBusy ? <SpinnerIcon /> : null}{scoreBusy ? t('grammarly.loading') : t('grammarly.score')}
+          </button>
           {activeDownloadId ? (
             <button
               type="button"
@@ -153,6 +178,9 @@ function TranslationTurnTailRow({
         </div>
       </div>
 
+      {!supported ? <p>{t('grammarly.unsupported')}</p> : null}
+      {score !== null ? <p role="status">{t('grammarly.result', { score: Math.round(score * 100) })}</p> : null}
+      {scoreError ? <div role="alert" className="gaip-tr-banner gaip-tr-banner-danger">{scoreError}</div> : null}
       {error ? (
         <div className="gaip-tr-banner gaip-tr-banner-danger">
           <span>{error}</span>

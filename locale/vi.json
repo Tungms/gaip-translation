@@ -138,5 +138,24 @@
     "deleteFailed": "Không thể xóa tài liệu.",
     "downloadFailed": "Không thể tải tệp .docx.",
     "exportFailed": "Không thể xuất tệp .docx."
+  },
+  "grammarly": {
+    "rules": "Quy tắc",
+    "tab": "Tích hợp",
+    "title": "Grammarly Writing Score",
+    "intro": "Chỉ gửi bản dịch tới Grammarly khi bạn bấm Chấm điểm. Hiện chỉ cho phép tiếng Anh; Grammarly chưa công bố danh sách ngôn ngữ của API này.",
+    "connected": "Đã cấu hình",
+    "disconnected": "Chưa kết nối: quản trị viên cần bật tích hợp và cấu hình OAuth trên máy chủ.",
+    "unknown": "Không thể kiểm tra kết nối.",
+    "score": "Chấm điểm với Grammarly",
+    "loading": "Đang chấm điểm…",
+    "result": "Điểm Grammarly: {score}/100",
+    "unsupported": "Hiện chỉ cho phép chấm điểm bản dịch tiếng Anh.",
+    "error": "Không thể chấm điểm. Hãy thử lại hoặc liên hệ quản trị viên.",
+    "short": "Grammarly cần ít nhất 30 từ để trả điểm.",
+    "noScore": "Grammarly không trả điểm cho tài liệu này.",
+    "access": "Grammarly từ chối quyền truy cập; hãy kiểm tra quyền OAuth.",
+    "unavailable": "Tệp dịch đã hết hạn; hãy dịch lại để chấm điểm.",
+    "tooLarge": "Tài liệu vượt giới hạn 4 MB của Grammarly."
   }
 }

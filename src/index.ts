@@ -67,6 +67,7 @@ export const inject = [
 ] as const
 
 export const Config: Schema<PluginConfig> = Schema.object({
+  grammarlyEnabled: Schema.boolean().default(false),
   storageMode: Schema.union(['auto', 'firestore', 'local']).default('auto'),
   gcpProjectId: Schema.string().default(''),
   firestoreDatabase: Schema.string().default('(default)'),
@@ -135,6 +136,7 @@ export async function apply(
         ? registerTranslationRoutes(hostCtx as ConnectionContextLike, {
             ruleStore,
             tempStore,
+            grammarlyEnabled: config.grammarlyEnabled === true,
           })
         : null
 

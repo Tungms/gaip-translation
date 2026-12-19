@@ -552,3 +552,49 @@ describe('Host exact-path API routes v0.2.0 (/api/gaip-translation/*)', () => {
     })
   })
 })
+
+describe('Grammarly route access', () => {
+  it('does not contact the provider when disabled', async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+    const routes = createTranslationRoutes({ ruleStore: {} as never, tempStore: {} as never, fetchImpl })
+    const status = routes.find((route) => route.path === API_ROUTES.GRAMMARLY_STATUS)!
+    const score = routes.find((route) => route.path === API_ROUTES.GRAMMARLY_SCORE)!
+    expect(await (await status.fetch(new Request('http://localhost'))).json()).toEqual({ ok: true, configured: false })
+    const response = await score.fetch(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ targetLang: 'en', text: 'private' }) }))
+    expect(response.status).toBe(503)
+    expect(await response.json()).toMatchObject({ errorCode: 'NOT_CONNECTED' })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('submits the requested full document and returns only the provider score', async () => {
+    vi.stubEnv('GRAMMARLY_CLIENT_ID', 'test')
+    vi.stubEnv('GRAMMARLY_CLIENT_SECRET', 'test')
+    try {
+      const document = Buffer.from('the complete docx')
+      const fetchImpl = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ access_token: 'token' }))
+        .mockResolvedValueOnce(Response.json({ score_request_id: 'id-1', file_upload_url: 'https://prod-writingscore-file-upload.s3-external-1.amazonaws.com/file' }))
+        .mockResolvedValueOnce(new Response(null, { status: 200 }))
+        .mockResolvedValueOnce(Response.json({ status: 'COMPLETED', score: { general_score: 0.91 } }))
+      const tempStore = { get: vi.fn().mockResolvedValue({ buffer: document }) }
+      const route = createTranslationRoutes({ ruleStore: {} as never, tempStore: tempStore as never, grammarlyEnabled: true, fetchImpl }).find((item) => item.path === API_ROUTES.GRAMMARLY_SCORE)!
+      expect(fetchImpl).not.toHaveBeenCalled()
+      const response = await route.fetch(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ targetLang: 'en', downloadId: 'doc-id' }) }))
+      expect(await response.json()).toEqual({ ok: true, score: 0.91 })
+      expect(tempStore.get).toHaveBeenCalledWith('doc-id')
+      expect(fetchImpl.mock.calls[2][1]?.body).toEqual(document)
+    } finally { vi.unstubAllEnvs() }
+  })
+
+  it('rejects unsupported languages before contacting the provider', async () => {
+    vi.stubEnv('GRAMMARLY_CLIENT_ID', 'test')
+    vi.stubEnv('GRAMMARLY_CLIENT_SECRET', 'test')
+    try {
+      const fetchImpl = vi.fn<typeof fetch>()
+      const route = createTranslationRoutes({ ruleStore: {} as never, tempStore: {} as never, grammarlyEnabled: true, fetchImpl }).find((item) => item.path === API_ROUTES.GRAMMARLY_SCORE)!
+      const response = await route.fetch(new Request('http://localhost', { method: 'POST', body: JSON.stringify({ targetLang: 'vi', text: 'private' }) }))
+      expect(await response.json()).toMatchObject({ errorCode: 'UNSUPPORTED_LANGUAGE' })
+      expect(fetchImpl).not.toHaveBeenCalled()
+    } finally { vi.unstubAllEnvs() }
+  })
+})

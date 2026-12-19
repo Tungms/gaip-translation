@@ -256,3 +256,13 @@ export async function fileToBase64(file: File): Promise<string> {
   }
   return btoa(binary)
 }
+
+/** Return whether an administrator configured the Grammarly integration. */
+export async function grammarlyStatus(): Promise<{ ok: true; configured: boolean }> {
+  return requestJson('grammarly-status')
+}
+
+/** Submit a translation only after the user requests a score. */
+export async function scoreTranslation(payload: { targetLang: string; text?: string; downloadId?: string }): Promise<{ ok: true; score: number }> {
+  return requestJson('grammarly-score', { method: 'POST', body: payload })
+}

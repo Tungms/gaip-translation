@@ -30,6 +30,8 @@ export const API_ROUTES = {
   RULE_DOCS_DELETE: '/api/gaip-translation/rule-docs-delete',
   EXPORT_DOCX: '/api/gaip-translation/export-docx',
   DOWNLOAD: '/api/gaip-translation/download',
+  GRAMMARLY_STATUS: '/api/gaip-translation/grammarly-status',
+  GRAMMARLY_SCORE: '/api/gaip-translation/grammarly-score',
 } as const
 
 export type ApiRoute = (typeof API_ROUTES)[keyof typeof API_ROUTES]
@@ -314,6 +316,7 @@ export interface TempDocxMetadata {
 export type RuleStoreBackendKind = 'firestore' | 'local'
 
 export interface PluginConfig {
+  grammarlyEnabled?: boolean;
   storageMode?: 'auto' | 'firestore' | 'local'
   gcpProjectId?: string
   firestoreDatabase?: string

@@ -109,6 +109,8 @@ describe('v0.2.0 constants', () => {
       RULE_DOCS_DELETE: '/api/gaip-translation/rule-docs-delete',
       EXPORT_DOCX: '/api/gaip-translation/export-docx',
       DOWNLOAD: '/api/gaip-translation/download',
+      GRAMMARLY_STATUS: '/api/gaip-translation/grammarly-status',
+      GRAMMARLY_SCORE: '/api/gaip-translation/grammarly-score',
     })
   })
 })
