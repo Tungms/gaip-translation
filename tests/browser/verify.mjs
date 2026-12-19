@@ -46,6 +46,7 @@ try {
   assert.equal(calls.length, 0, 'no provider calls while disabled')
   connected = true
   await page.getByRole('button', { name: 'Quy tắc', exact: true }).click()
+  assert.equal(await page.locator('[data-gaip-tr-dropzone] input[type=file]').nth(1).getAttribute('webkitdirectory'), '')
   await page.getByRole('button', { name: 'Tích hợp', exact: true }).click()
   await page.getByText('Đã cấu hình', { exact: true }).waitFor()
   assert.equal(calls.length, 0, 'no provider calls before scoring click')

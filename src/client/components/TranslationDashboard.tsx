@@ -138,7 +138,7 @@ export function TranslationDashboard({
       el.setAttribute('webkitdirectory', '')
       el.setAttribute('directory', '')
     }
-  }, [])
+  }, [tab])
 
   const loadDocs = useCallback(async () => {
     setLoading(true)
