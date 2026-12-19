@@ -688,6 +688,7 @@ html[data-sg-style-dark] .gaip-tr-card,
   font-size: 12px;
   color: var(--gaip-tr-muted);
   padding-left: 42px;
+  overflow-wrap: anywhere;
 }
 
 .gaip-tr-doc-actions {
@@ -695,7 +696,8 @@ html[data-sg-style-dark] .gaip-tr-card,
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .gaip-tr-inline-confirm {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   RuleDocSection,
   RuleDocSectionKind,
@@ -203,6 +203,9 @@ export function DocViewerModal({
   t,
   onClose,
 }: DocViewerModalProps): React.ReactElement {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   const [doc, setDoc] = useState<RuleDocument | null>(initialDoc ?? null)
   const [loading, setLoading] = useState(!initialDoc)
   const [error, setError] = useState<string | null>(null)
@@ -236,17 +239,38 @@ export function DocViewerModal({
   }, [initialDoc, loadDetail])
 
   useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const focusable = () => Array.from(dialog.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+    )).filter((element) => element.getClientRects().length > 0)
+    focusable()[0]?.focus()
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose()
+        event.preventDefault()
+        event.stopPropagation()
+        onCloseRef.current()
+      } else if (event.key === 'Tab') {
+        const controls = focusable()
+        const first = controls[0]
+        const last = controls[controls.length - 1]
+        if (!first || !last) return
+        if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
+          event.preventDefault()
+          first.focus()
+        }
       }
     }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('keydown', handleKeyDown)
-      return () => window.removeEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true)
+      previousFocus?.focus()
     }
-    return undefined
-  }, [onClose])
+  }, [])
 
   const normalizedQuery = searchQuery.trim().toLowerCase()
 
@@ -277,6 +301,7 @@ export function DocViewerModal({
 
   return (
     <div
+      ref={dialogRef}
       className="gaip-tr-modal-backdrop"
       role="dialog"
       aria-modal="true"

@@ -25,7 +25,7 @@ const disabled = createTranslationRoutes({ ruleStore: {}, tempStore: {}, grammar
 const enabled = createTranslationRoutes({ ruleStore: {}, tempStore: {}, grammarlyEnabled: true, fetchImpl: provider })
 let connected = false
 const server = createServer(async (req, res) => {
-  if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><html lang="vi"><meta charset="utf-8"><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>'); return }
+  if (req.url === '/' || req.url === '/?viewer') { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><html lang="vi"><meta charset="utf-8"><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>'); return }
   if (req.url === '/bundle.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); res.end(await readFile(join(proofDir, 'bundle.js'))); return }
   const route = (connected ? enabled : disabled).find((r) => r.path === req.url)
   if (!route) { res.writeHead(404); res.end(); return }
@@ -59,5 +59,22 @@ try {
   deny = true
   await page.getByRole('button', { name: 'Chấm điểm với Grammarly' }).click()
   await page.getByRole('alert').getByText('Grammarly từ chối quyền truy cập', { exact: false }).waitFor()
+  await page.setViewportSize({ width: 430, height: 900 })
+  await page.goto(`http://127.0.0.1:${server.address().port}/?viewer`)
+  const opener = page.getByRole('button', { name: 'Open reader' })
+  await opener.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Close' }).waitFor()
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Close')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await dialog.evaluate((el) => el.contains(document.activeElement)), true)
+  await page.keyboard.press('Tab')
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'Close')
+  for (const selector of ['.gaip-tr-toc-heading', '.gaip-tr-toc-item .gaip-tr-badge', '.gaip-tr-modal-title']) {
+    assert.equal(await page.locator(selector).evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth)), true, selector)
+  }
+  await page.keyboard.press('Escape')
+  assert.equal(await dialog.count(), 0)
+  assert.equal(await opener.evaluate((el) => el === document.activeElement), true)
   console.log('PASS disconnected, configured, consent, loading, mocked 86/100, uploaded text and provider access error')
 } finally { release(); if (browser) await browser.close(); await new Promise((resolve) => server.close(resolve)); await rm(proofDir, { recursive: true, force: true }) }
