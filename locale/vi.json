@@ -161,7 +161,7 @@
     "checking": "Đang kiểm tra trạng thái…",
     "statusNote": "Đã cấu hình chỉ cho biết máy chủ có thiết lập; chưa xác minh thông tin xác thực hoặc quyền truy cập API.",
     "setup": "Hướng dẫn thiết lập và kiểm tra",
-    "contactAdmin": "Liên hệ quản trị viên để thiết lập Grammarly. Bạn không cần cung cấp thông tin xác thực.",
+    "contactAdmin": "Writing Score dùng thông tin OAuth do tổ chức đủ điều kiện cấp. Tài khoản Grammarly cá nhân thông thường không tự tạo được; hãy liên hệ quản trị viên của tổ chức. Cấu hình máy chủ hiện áp dụng cho mọi người dùng; chưa hỗ trợ kết nối riêng.",
     "adminTitle": "Dành cho quản trị viên",
     "stepCredentials": "Xác nhận tổ chức Grammarly Enterprise hoặc Education có quyền dùng Writing Score API. Trong Grammarly Admin panel, mở Organization → OAuth 2.0 credentials và yêu cầu quyền scores-api:read và scores-api:write.",
     "stepSecrets": "Cung cấp GRAMMARLY_CLIENT_ID và GRAMMARLY_CLIENT_SECRET qua cơ chế quản lý secret của máy chủ.",
@@ -169,7 +169,8 @@
     "stepTest": "Dịch một đoạn tiếng Anh ít nhất 30 từ, sau đó chọn Chấm điểm với Grammarly trong kết quả dịch. Điểm do Grammarly trả về xác nhận phép thử; kiểm tra quyền nếu thất bại.",
     "noSecrets": "Không gửi thông tin xác thực qua chat hoặc commit vào mã nguồn.",
     "docs": "Tài liệu Grammarly Writing Score API",
-    "statusDisconnected": "Chưa cấu hình"
+    "statusDisconnected": "Chưa cấu hình",
+    "oauthDocs": "Điều kiện cấp thông tin OAuth của Grammarly"
   },
   "navigation": {
     "add": "Thêm hoặc nhập quy tắc",

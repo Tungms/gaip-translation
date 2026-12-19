@@ -633,6 +633,7 @@ export function TranslationDashboard({
             <p>{t("grammarly.contactAdmin")}</p><h3>{t("grammarly.adminTitle")}</h3>
             <ol><li>{t("grammarly.stepCredentials")}</li><li>{t("grammarly.stepSecrets")}</li><li>{t("grammarly.stepEnable")}</li><li>{t("grammarly.stepTest")}</li></ol>
             <p>{t("grammarly.noSecrets")}</p>
+            <p><a href="https://developer.grammarly.com/oauth-credentials.html" target="_blank" rel="noopener noreferrer">{t("grammarly.oauthDocs")}</a></p>
             <a href="https://developer.grammarly.com/writing-score-api.html" target="_blank" rel="noopener noreferrer">{t("grammarly.docs")}</a>
           </details>
         </section> : <>
